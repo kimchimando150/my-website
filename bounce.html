@@ -613,8 +613,8 @@
       const paddle = { x: 300, targetX: 300, y: height - 58, width: 128, height: 16, speed: 5.2 };
       const keys = { left: false, right: false };
       const BALL_RADIUS = 9;
-      const REMOTE_RENDER_DELAY_MS = 300;
-      const REMOTE_MAX_EXTRAPOLATION_MS = 300;
+      const REMOTE_RENDER_DELAY_MS = 100;
+      const REMOTE_MAX_EXTRAPOLATION_MS = 400;
       const REMOTE_MAX_SAMPLE_GAP_MS = 1500;
       const BOOST_CHANCE = 0.16;
       const NIGHT_CHANCE = 0.10;
@@ -1549,6 +1549,7 @@
         if (!onlineMatch || onlineMatch.leaving || onlineRequestPending) return;
         onlineRequestPending = true;
         const match = onlineMatch;
+        const syncStartedAt = performance.now();
         let retryDelay = null;
         try {
           const playerFinished = finished || (!running && !countdownActive && !isPaused);
@@ -1633,7 +1634,9 @@
           if (onlineMatch === match && !match.leaving) {
             matchPollingTimer = window.setTimeout(
               () => syncOnlineMatch(),
-              retryDelay === null ? 300 : retryDelay
+              retryDelay === null
+                ? Math.max(0, 300 - (performance.now() - syncStartedAt))
+                : retryDelay
             );
           }
         }
@@ -1789,7 +1792,10 @@
           time - REMOTE_RENDER_DELAY_MS
         );
         if (sample) {
-          opponentPaddle.x = sample.x;
+          opponentPaddle.x = Math.max(
+            0,
+            Math.min(width - sample.width, sample.x)
+          );
           opponentPaddle.width = sample.width;
           opponentPaddle.styleId = sample.styleId;
         }
@@ -2160,7 +2166,6 @@
           ctx.fillText("정밀 조준", width - 100, 108);
         }
 
-        updateOpponentBallPositions(time);
         for (const ball of [...opponentBalls, ...balls]) {
           if (time < splitEffectUntil) {
             const progress = 1 - (splitEffectUntil - time) / 900;
