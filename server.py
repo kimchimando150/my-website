@@ -99,6 +99,16 @@ def begin_write_transaction(connection):
         connection.execute("BEGIN IMMEDIATE")
 
 
+def begin_match_transaction(connection, match_id):
+    if connection.is_postgres:
+        connection.execute(
+            "SELECT pg_advisory_xact_lock(984592002, hashtext(?))",
+            (match_id,),
+        )
+    else:
+        connection.execute("BEGIN IMMEDIATE")
+
+
 def initialize_postgres_database():
     schema = """
         CREATE TABLE IF NOT EXISTS users (
@@ -1504,7 +1514,7 @@ class BounceHandler(BaseHTTPRequestHandler):
         now = int(time.time())
         now_ms = int(time.time() * 1000)
         with connect_database() as connection:
-            begin_write_transaction(connection)
+            begin_match_transaction(connection, match_id)
             user = self.require_user(connection)
             if not user:
                 connection.rollback()
