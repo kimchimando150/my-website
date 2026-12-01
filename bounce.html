@@ -203,7 +203,7 @@
     .game-toolbar .icon-button { font-size: 1.45rem; line-height: 1; }
     .ability-controls {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 8px;
       margin-top: 10px;
     }
@@ -225,6 +225,8 @@
     }
     .ability-button .ability-label { font-weight: 700; }
     .ability-button .ability-cooldown-label { font-size: .7rem; opacity: .9; }
+    .ability-button .ability-owner-label { font-size: .64rem; opacity: .8; }
+    .ability-button.is-opponent { cursor: default; }
     .ability-button.is-armed,
     .ability-button.is-cooling {
       border-color: #3c424c;
@@ -389,7 +391,7 @@
       <p>슬로우와 패들 확장은 같은 확률과 재사용 간격으로 발동합니다.</p>
       <p>보호막, 포인트 2배, 콤보 포인트, 정밀 조준, 코인 보너스 효과가 무작위로 나타납니다.</p>
       <p>온라인 대전은 웨이브 1부터 시작하며, 상대 공도 내 화면에 나타납니다. 더 오래 살아남은 플레이어가 승리합니다.</p>
-      <p>공끼리 부딪히면 무작위 각도로 튕깁니다. 온라인 대전에서는 능력 버튼을 눌러 다음 패들 충돌 때 보호막, 분열, 가속, 확장 능력 중 하나를 사용할 수 있습니다.</p>
+      <p>공끼리 부딪히면 무작위 각도로 튕깁니다. 온라인 대전에서는 장착한 공마다 고유한 능력이 있으며, 내 능력 버튼을 눌러 다음 패들 충돌 때 사용합니다. 방해 능력은 상대에게 적용됩니다.</p>
       <button class="secondary" id="usage-back-button" type="button">홈으로</button>
     </section>
     <section class="message scene" id="shop-screen" hidden>
@@ -477,21 +479,15 @@
         </div>
       </div>
       <div class="ability-controls" id="ability-controls" role="group" aria-label="온라인 대전 능력" hidden>
-        <button class="ability-button" type="button" data-ability-id="shield" aria-pressed="false">
+        <button class="ability-button" id="own-ability-button" type="button" aria-pressed="false">
+          <span class="ability-owner-label">내 공</span>
           <span class="ability-label">보호막</span>
           <span class="ability-cooldown-label">준비</span>
         </button>
-        <button class="ability-button" type="button" data-ability-id="split" aria-pressed="false">
-          <span class="ability-label">분열</span>
-          <span class="ability-cooldown-label">준비</span>
-        </button>
-        <button class="ability-button" type="button" data-ability-id="boost" aria-pressed="false">
-          <span class="ability-label">가속</span>
-          <span class="ability-cooldown-label">준비</span>
-        </button>
-        <button class="ability-button" type="button" data-ability-id="wide" aria-pressed="false">
-          <span class="ability-label">확장</span>
-          <span class="ability-cooldown-label">준비</span>
+        <button class="ability-button is-opponent" id="opponent-ability-button" type="button" disabled>
+          <span class="ability-owner-label">상대 공</span>
+          <span class="ability-label">기본 방어</span>
+          <span class="ability-cooldown-label">상대 능력</span>
         </button>
       </div>
       <div class="controls" id="controls" aria-label="터치 조작" hidden>
@@ -527,6 +523,8 @@
       const continueProgress = document.getElementById("continue-progress");
       const homeButton = document.getElementById("home-button");
       const abilityControls = document.getElementById("ability-controls");
+      const ownAbilityButton = document.getElementById("own-ability-button");
+      const opponentAbilityButton = document.getElementById("opponent-ability-button");
       const shopList = document.getElementById("shop-list");
       const shopCategoryTitle = document.getElementById("shop-category-title");
       const shopDescription = document.getElementById("shop-description");
@@ -614,11 +612,42 @@
         { id: "crimson-gear", name: "크림슨 기어 공", shape: "gear", color: "#ff5673", price: 42000 }
       ];
       const onlineAbilities = [
-        { id: "shield", name: "보호막", description: "막을 놓친 공 1개를 구합니다.", cooldownMs: 35000 },
-        { id: "split", name: "분열", description: "공을 하나 더 만들어 궤도를 나눕니다.", cooldownMs: 30000 },
-        { id: "boost", name: "가속", description: "내 공을 4초 동안 35% 빠르게 합니다.", cooldownMs: 24000 },
-        { id: "wide", name: "확장", description: "내 패들을 5초 동안 넓힙니다.", cooldownMs: 18000 }
+        { id: "classic", name: "구명 보호막", description: "놓친 공 하나를 막습니다.", target: "self", cooldownMs: 28000 },
+        { id: "diamond", name: "다이아 가속", description: "내 공을 4초 동안 빠르게 합니다.", target: "self", cooldownMs: 26000 },
+        { id: "star", name: "별빛 확장", description: "내 패들을 5초 동안 넓힙니다.", target: "self", cooldownMs: 25000 },
+        { id: "ring", name: "시간 감속", description: "내 공의 속도를 2.8초 동안 낮춥니다.", target: "self", cooldownMs: 28000 },
+        { id: "rainbow", name: "무지개 분열", description: "상대에게 공 하나를 추가합니다.", target: "opponent", cooldownMs: 34000 },
+        { id: "blackhole", name: "중력 우물", description: "상대 공을 아래로 끌어당깁니다.", target: "opponent", cooldownMs: 32000 },
+        { id: "galaxy", name: "은하 보너스", description: "다음 3회 점수를 두 배로 얻습니다.", target: "self", cooldownMs: 35000 },
+        { id: "comet", name: "혜성 돌진", description: "상대 공을 3초 동안 빠르게 합니다.", target: "opponent", cooldownMs: 32000 },
+        { id: "sun", name: "태양 질주", description: "내 패들의 폭과 이동 속도를 잠시 높입니다.", target: "self", cooldownMs: 31000 },
+        { id: "crystal", name: "수정 조준", description: "다음 6초 동안 공의 반사 조절이 정밀해집니다.", target: "self", cooldownMs: 26000 },
+        { id: "neon", name: "네온 장벽", description: "다음 상대 방해 능력 하나를 막습니다.", target: "self", cooldownMs: 40000 },
+        { id: "ice", name: "빙결 파동", description: "상대 공을 잠시 멈춥니다.", target: "opponent", cooldownMs: 36000 },
+        { id: "lightning", name: "번개 충격", description: "상대 패들을 잠시 멈춥니다.", target: "opponent", cooldownMs: 35000 },
+        { id: "chrono", name: "크로노 역행", description: "상대 공의 진행 방향을 뒤집습니다.", target: "opponent", cooldownMs: 33000 },
+        { id: "heart", name: "하트 정화", description: "내게 걸린 방해 효과를 해제합니다.", target: "self", cooldownMs: 30000 },
+        { id: "moon", name: "달빛 가림", description: "상대 화면을 4초 동안 어둡게 합니다.", target: "opponent", cooldownMs: 35000 },
+        { id: "planet", name: "행성 궤도", description: "내 공의 궤도를 4초 동안 휘게 합니다.", target: "self", cooldownMs: 30000 },
+        { id: "hex", name: "육각 군집", description: "상대 공 두 개를 더 만들고 진행 방향을 뒤집습니다.", target: "opponent", cooldownMs: 40000 },
+        { id: "flower", name: "꽃잎 콤보", description: "다음 5회 득점에 보너스를 줍니다.", target: "self", cooldownMs: 30000 },
+        { id: "flame", name: "불꽃 섬광", description: "상대 화면을 잠시 번쩍이게 합니다.", target: "opponent", cooldownMs: 34000 },
+        { id: "gear", name: "기어 감속", description: "상대 패들 이동 속도를 3초 동안 낮춥니다.", target: "opponent", cooldownMs: 36000 },
+        { id: "pixel", name: "픽셀 축소", description: "상대 공의 크기를 4초 동안 줄입니다.", target: "opponent", cooldownMs: 30000 },
+        { id: "prism", name: "프리즘 은폐", description: "상대 공을 2.5초 동안 희미하게 합니다.", target: "opponent", cooldownMs: 38000 },
+        { id: "vortex", name: "소용돌이 회전", description: "상대 공의 궤도를 4초 동안 회전시킵니다.", target: "opponent", cooldownMs: 34000 },
+        { id: "jade", name: "비취 보상", description: "즉시 포인트 300을 얻습니다.", target: "self", cooldownMs: 24000 },
+        { id: "ruby", name: "루비 약화", description: "상대 패들 폭을 4초 동안 줄입니다.", target: "opponent", cooldownMs: 32000 },
+        { id: "sapphire", name: "사파이어 민첩", description: "내 패들 이동 속도를 크게 높입니다.", target: "self", cooldownMs: 26000 },
+        { id: "coral", name: "산호 반전", description: "상대 패들 조작 방향을 뒤집습니다.", target: "opponent", cooldownMs: 34000 },
+        { id: "eclipse", name: "일식 암전", description: "상대 화면을 2초 동안 가립니다.", target: "opponent", cooldownMs: 40000 },
+        { id: "sunflare", name: "태양풍 교란", description: "상대의 다음 패들 반사 방향을 흔듭니다.", target: "opponent", cooldownMs: 36000 },
+        { id: "stardust", name: "별가루 흔들림", description: "상대 패들 조작을 잠시 흔듭니다.", target: "opponent", cooldownMs: 35000 },
+        { id: "crimson-gear", name: "크림슨 펄스", description: "상대 공의 방향을 반복해서 바꿉니다.", target: "opponent", cooldownMs: 40000 }
       ];
+      const abilityByBallId = Object.fromEntries(
+        onlineAbilities.map(ability => [ability.id, ability])
+      );
       const abilityButtonStyles = [
         { id: "azure", name: "하늘색 버튼", color: "#398cff", price: 6000 },
         { id: "coral", name: "산호색 버튼", color: "#ff647c", price: 6000 },
@@ -677,11 +706,11 @@
       let selectedBackgroundId = "default";
       let ownedAbilityButtonIds = [];
       let selectedAbilityButtonId = "";
-      let armedAbilityId = null;
+      let armedAbilityBallId = null;
       let lastAbilityUiUpdateAt = 0;
-      const abilityCooldownUntil = Object.fromEntries(
-        onlineAbilities.map(ability => [ability.id, 0])
-      );
+      let abilityCooldownUntil = 0;
+      let opponentBallStyleId = "classic";
+      let opponentAbilityButtonStyleId = "";
       let persistenceWarning = "";
       let bgmEnabled = false;
       let bgmTrackId = "arcade";
@@ -696,8 +725,6 @@
       const REMOTE_MAX_EXTRAPOLATION_MS = 400;
       const REMOTE_MAX_SAMPLE_GAP_MS = 1500;
       const BOOST_CHANCE = 0.16;
-      const NIGHT_CHANCE = 0.10;
-      const SPLIT_CHANCE = 0.10;
       const RANDOM_BOUNCE_CHANCE = 0.25;
       const HITS_PER_WAVE = 10;
       const WAVE_CHANCE_STEP = 0.02;
@@ -708,7 +735,6 @@
       const MAX_WAVE_SPEED_MULTIPLIER = 1.6;
       const BOOST_MULTIPLIER = 1.35;
       const BOOST_DURATION = 4000;
-      const NIGHT_DURATION = 5000;
       const FLASH_DURATION = 1500;
       const SLOW_DURATION = 2800;
       const WIDE_PADDLE_DURATION = 5000;
@@ -736,9 +762,7 @@
       let continueCountdownTimer = 0;
       let continueUntil = 0;
       let pointerActive = false;
-      let splitCharge = 0;
       let splitHitsRemaining = 0;
-      let splitPending = false;
       let mergeHitCharge = 0;
       let splitEffectUntil = 0;
       let nightUntil = 0;
@@ -747,15 +771,31 @@
       let lastCountdownNumber = 0;
       let flashStarted = 0;
       let flashUntil = 0;
-      let lastFlashAt = -Infinity;
       let slowUntil = 0;
-      let lastSlowAt = -Infinity;
       let widePaddleUntil = 0;
       let lastWideAt = -Infinity;
       let shieldCharges = 0;
+      let effectShieldCharges = 0;
       let doublePointsRemaining = 0;
       let comboPointsRemaining = 0;
       let precisionUntil = 0;
+      let paddleSpeedUntil = 0;
+      let paddleSpeedMultiplier = 1;
+      let paddleFrozenUntil = 0;
+      let paddleSlowUntil = 0;
+      let paddleShrinkUntil = 0;
+      let ballsFrozenUntil = 0;
+      let gravityUntil = 0;
+      let orbitUntil = 0;
+      let reverseControlsUntil = 0;
+      let randomPaddleUntil = 0;
+      let shrinkBallsUntil = 0;
+      let hiddenBallsUntil = 0;
+      let eclipseUntil = 0;
+      let randomBouncePending = false;
+      let pulseBallsUntil = 0;
+      let nextBallPulseAt = 0;
+      let orbitDirection = 1;
       let audioContext = null;
       let bgmMasterGain = null;
       let bgmOscillators = [];
@@ -1002,104 +1042,265 @@
           : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
       }
 
-      function abilityButtonColor() {
-        return abilityButtonStyles.find(
-          style => style.id === selectedAbilityButtonId
-        )?.color || "#64748b";
+      function abilityButtonColor(styleId = selectedAbilityButtonId) {
+        return abilityButtonStyles.find(style => style.id === styleId)?.color || "#64748b";
+      }
+
+      function abilityForBall(ballId) {
+        return abilityByBallId[ballId] || onlineAbilities[0];
       }
 
       function updateAbilityControls(time = performance.now(), force = false) {
         if (!force && time - lastAbilityUiUpdateAt < 100) return;
         lastAbilityUiUpdateAt = time;
-        for (const button of abilityControls.querySelectorAll("[data-ability-id]")) {
-          const ability = onlineAbilities.find(item => item.id === button.dataset.abilityId);
-          if (!ability) continue;
-          const remaining = Math.max(
-            0,
-            (abilityCooldownUntil[ability.id] || 0) - time
-          );
-          const progress = 100 * (1 - remaining / ability.cooldownMs);
-          const armed = armedAbilityId === ability.id;
-          button.style.setProperty("--ability-color", abilityButtonColor());
-          button.style.setProperty("--cooldown-progress", `${progress}%`);
-          button.classList.toggle("is-armed", armed);
-          button.classList.toggle("is-cooling", remaining > 0);
-          button.setAttribute("aria-pressed", String(armed));
-          button.disabled = armed || remaining > 0 || !onlineMatch;
-          button.querySelector(".ability-cooldown-label").textContent = armed
-            ? "다음 패들 충돌"
-            : remaining > 0
-              ? `${(remaining / 1000).toFixed(1)}초`
-              : "준비";
-        }
+        const ability = abilityForBall(selectedBallId);
+        const remaining = Math.max(0, abilityCooldownUntil - time);
+        const progress = 100 * (1 - remaining / ability.cooldownMs);
+        const armed = armedAbilityBallId === selectedBallId;
+        const connected = matchSocket && matchSocket.readyState === WebSocket.OPEN;
+        ownAbilityButton.style.setProperty("--ability-color", abilityButtonColor());
+        ownAbilityButton.style.setProperty("--cooldown-progress", `${progress}%`);
+        ownAbilityButton.classList.toggle("is-armed", armed);
+        ownAbilityButton.classList.toggle("is-cooling", remaining > 0);
+        ownAbilityButton.setAttribute("aria-pressed", String(armed));
+        ownAbilityButton.setAttribute("aria-label", `내 능력 ${ability.name}: ${ability.description}`);
+        ownAbilityButton.title = ability.description;
+        ownAbilityButton.querySelector(".ability-label").textContent = ability.name;
+        ownAbilityButton.querySelector(".ability-cooldown-label").textContent = armed
+          ? "다음 패들 충돌"
+          : remaining > 0
+            ? `${(remaining / 1000).toFixed(1)}초`
+            : connected ? "준비" : "연결 대기";
+        ownAbilityButton.disabled = armed || remaining > 0 || !onlineMatch || !connected;
+
+        const opponentAbility = abilityForBall(opponentBallStyleId);
+        opponentAbilityButton.style.setProperty(
+          "--ability-color",
+          abilityButtonColor(opponentAbilityButtonStyleId)
+        );
+        opponentAbilityButton.querySelector(".ability-label").textContent = opponentAbility.name;
+        opponentAbilityButton.querySelector(".ability-cooldown-label").textContent = "상대 능력";
+        opponentAbilityButton.setAttribute(
+          "aria-label",
+          `상대 능력 ${opponentAbility.name}: ${opponentAbility.description}`
+        );
+        opponentAbilityButton.title = opponentAbility.description;
       }
 
-      function selectOnlineAbility(abilityId) {
-        const ability = onlineAbilities.find(item => item.id === abilityId);
+      function selectOnlineAbility() {
         if (
           !onlineMatch ||
-          !ability ||
-          abilityCooldownUntil[abilityId] > performance.now()
+          abilityCooldownUntil > performance.now() ||
+          !matchSocket ||
+          matchSocket.readyState !== WebSocket.OPEN
         ) {
           return;
         }
-        armedAbilityId = abilityId;
+        armedAbilityBallId = selectedBallId;
         updateAbilityControls(performance.now(), true);
       }
 
-      function activateOnlineAbility(ball, time, notices, newBalls, activeBalls) {
-        if (!onlineMatch || !armedAbilityId) return false;
-        const ability = onlineAbilities.find(item => item.id === armedAbilityId);
-        if (!ability) {
-          armedAbilityId = null;
-          return false;
-        }
-        if (ability.id === "shield") {
-          if (shieldCharges > 0) return false;
-          shieldCharges = 1;
-          notices.push("능력 사용: 보호막");
-        } else if (ability.id === "split") {
-          if (activeBalls.length >= 8) return false;
-          splitHitsRemaining = Math.max(splitHitsRemaining, 3);
-          mergeHitCharge = 0;
-          splitEffectUntil = time + 900;
-          const direction = ball.x < width / 2 ? 1 : -1;
-          newBalls.push({
-            ...ball,
-            id: newBallId(),
-            x: Math.max(
-              ball.radius,
-              Math.min(width - ball.radius, ball.x + direction * ball.radius * 2.4)
-            ),
-            vx: -ball.vx,
-            vy: ball.vy * 0.9,
-            trail: []
-          });
-          notices.push("능력 사용: 분열");
-        } else if (ability.id === "boost") {
-          for (const activeBall of activeBalls) {
-            if (activeBall.boostUntil <= time) {
-              activeBall.vx *= BOOST_MULTIPLIER;
-              activeBall.vy *= BOOST_MULTIPLIER;
+      function applyAbilityEffect(ability, time, activeBalls, newBalls) {
+        switch (ability.id) {
+          case "classic":
+            shieldCharges += 1;
+            break;
+          case "diamond":
+            for (const ball of activeBalls.slice(0, 1)) {
+              if (!ball.boostUntil) {
+                ball.vx *= BOOST_MULTIPLIER;
+                ball.vy *= BOOST_MULTIPLIER;
+              }
+              ball.boostUntil = time + BOOST_DURATION;
+              ball.trail = [];
             }
-            activeBall.boostUntil = time + BOOST_DURATION;
-            activeBall.trail = [];
+            break;
+          case "star":
+            widePaddleUntil = time + WIDE_PADDLE_DURATION;
+            break;
+          case "ring":
+            slowUntil = time + SLOW_DURATION;
+            break;
+          case "rainbow":
+          case "hex": {
+            const extraCount = ability.id === "hex" ? 2 : 1;
+            const available = Math.min(extraCount, Math.max(0, 8 - activeBalls.length));
+            const source = activeBalls[0];
+            if (!source || available === 0) break;
+            if (ability.id === "hex") {
+              for (const ball of activeBalls) {
+                ball.vx = -ball.vx;
+                ball.vy = -ball.vy;
+                ball.trail = [];
+              }
+            }
+            splitHitsRemaining = Math.max(splitHitsRemaining, 3);
+            mergeHitCharge = 0;
+            splitEffectUntil = time + 900;
+            for (let index = 0; index < available; index += 1) {
+              const direction = index % 2 === 0 ? 1 : -1;
+              newBalls.push({
+                ...source,
+                id: newBallId(),
+                x: Math.max(source.radius, Math.min(
+                  width - source.radius,
+                  source.x + direction * source.radius * (2.4 + index)
+                )),
+                vx: index % 2 === 0 ? -source.vx : source.vx,
+                vy: source.vy * 0.9,
+                trail: []
+              });
+            }
+            break;
           }
-          notices.push("능력 사용: 가속");
-        } else if (ability.id === "wide") {
-          widePaddleUntil = time + WIDE_PADDLE_DURATION;
-          notices.push("능력 사용: 확장");
-        } else {
+          case "blackhole":
+            gravityUntil = time + 4500;
+            break;
+          case "galaxy":
+            doublePointsRemaining = Math.max(doublePointsRemaining, 3);
+            break;
+          case "comet":
+            for (const ball of activeBalls) {
+              if (!ball.boostUntil) {
+                ball.vx *= BOOST_MULTIPLIER;
+                ball.vy *= BOOST_MULTIPLIER;
+              }
+              ball.boostUntil = time + 3000;
+              ball.trail = [];
+            }
+            break;
+          case "sun":
+            widePaddleUntil = time + 2500;
+            paddleSpeedMultiplier = 1.5;
+            paddleSpeedUntil = time + 2500;
+            break;
+          case "crystal":
+            precisionUntil = time + PRECISION_DURATION;
+            break;
+          case "neon":
+            effectShieldCharges += 1;
+            break;
+          case "ice":
+            ballsFrozenUntil = time + 1500;
+            break;
+          case "lightning":
+            paddleFrozenUntil = time + 1200;
+            break;
+          case "gear":
+            paddleSlowUntil = time + 3000;
+            break;
+          case "chrono":
+            for (const ball of activeBalls) {
+              ball.vx = -ball.vx;
+              ball.vy = -ball.vy;
+              ball.trail = [];
+            }
+            break;
+          case "heart":
+            slowUntil = 0;
+            nightUntil = 0;
+            flashUntil = 0;
+            paddleFrozenUntil = 0;
+            paddleSlowUntil = 0;
+            paddleShrinkUntil = 0;
+            ballsFrozenUntil = 0;
+            gravityUntil = 0;
+            orbitUntil = 0;
+            reverseControlsUntil = 0;
+            randomPaddleUntil = 0;
+            shrinkBallsUntil = 0;
+            hiddenBallsUntil = 0;
+            eclipseUntil = 0;
+            randomBouncePending = false;
+            pulseBallsUntil = 0;
+            break;
+          case "moon":
+            nightUntil = time + 4000;
+            break;
+          case "planet":
+            orbitUntil = time + 4000;
+            orbitDirection = 1;
+            break;
+          case "flower":
+            comboPointsRemaining = Math.max(comboPointsRemaining, 5);
+            break;
+          case "flame":
+            flashStarted = time;
+            flashUntil = time + FLASH_DURATION;
+            playFlashTone();
+            break;
+          case "pixel":
+            shrinkBallsUntil = time + 4000;
+            break;
+          case "prism":
+            hiddenBallsUntil = time + 2500;
+            break;
+          case "vortex":
+            orbitUntil = time + 4000;
+            orbitDirection = -1;
+            break;
+          case "jade":
+            points += 300;
+            syncAccountPoints(300);
+            persistProgress();
+            updatePointsDisplay();
+            break;
+          case "ruby":
+            paddleShrinkUntil = time + 4000;
+            break;
+          case "sapphire":
+            paddleSpeedMultiplier = 1.9;
+            paddleSpeedUntil = time + 4000;
+            break;
+          case "coral":
+            reverseControlsUntil = time + 4000;
+            break;
+          case "eclipse":
+            eclipseUntil = time + 2000;
+            break;
+          case "sunflare":
+            randomBouncePending = true;
+            break;
+          case "stardust":
+            randomPaddleUntil = time + 3000;
+            break;
+          case "crimson-gear":
+            pulseBallsUntil = time + 4500;
+            nextBallPulseAt = time + 900;
+            break;
+        }
+      }
+
+      function activateOnlineAbility(ball, time, notices, newBalls, activeBalls) {
+        if (!onlineMatch || !armedAbilityBallId) return false;
+        const ability = abilityForBall(armedAbilityBallId);
+        if (!ability) {
+          armedAbilityBallId = null;
           return false;
         }
-        abilityCooldownUntil[ability.id] = time + ability.cooldownMs;
-        armedAbilityId = null;
+        if (ability.target === "opponent") {
+          if (!sendMatchSocketMessage({ type: "effect", ballStyleId: ability.id })) {
+            return false;
+          }
+        } else {
+          applyAbilityEffect(
+            ability,
+            time,
+            ability.id === "diamond" ? [ball] : activeBalls,
+            newBalls
+          );
+        }
+        abilityCooldownUntil = time + ability.cooldownMs;
+        armedAbilityBallId = null;
+        notices.push(`능력 사용: ${ability.name}`);
         updateAbilityControls(time, true);
         return true;
       }
 
       function effectivePaddleWidth(time = performance.now()) {
-        return time < widePaddleUntil ? paddle.width * 1.4 : paddle.width;
+        let currentWidth = time < widePaddleUntil ? paddle.width * 1.4 : paddle.width;
+        if (time < paddleShrinkUntil) currentWidth *= 0.65;
+        return currentWidth;
       }
 
       function currentPaddleStyle() {
@@ -1210,7 +1411,7 @@
             ownedIds: ownedAbilityButtonIds,
             selectedId: selectedAbilityButtonId,
             title: "능력 버튼 상점",
-            description: "네 가지 능력 버튼은 모두 사용할 수 있고, 구매한 색상은 대전 버튼에 적용됩니다."
+            description: "능력 버튼은 플레이어마다 하나이며, 네 가지 상품은 버튼 색상 테마입니다."
           };
         }
         return {
@@ -1575,10 +1776,10 @@
           applyAccountPoints({ points: accountPoints });
         }
         onlineMatch = { id: matchId, opponent: "상대 플레이어", opponentScore: 0 };
-        armedAbilityId = null;
-        for (const ability of onlineAbilities) {
-          abilityCooldownUntil[ability.id] = 0;
-        }
+        armedAbilityBallId = null;
+        abilityCooldownUntil = 0;
+        opponentBallStyleId = "classic";
+        opponentAbilityButtonStyleId = "";
         abilityControls.hidden = false;
         updateAbilityControls(performance.now(), true);
         lastMatchSocketSequence = 0;
@@ -1673,7 +1874,7 @@
           onlineMatch = null;
           opponentBalls = [];
           opponentPaddle = null;
-          armedAbilityId = null;
+          armedAbilityBallId = null;
           abilityControls.hidden = true;
           matchRetryDelay = 1000;
           onlineStatus.textContent = "대전에서 나왔어요. 다시 대전을 찾아주세요.";
@@ -1757,7 +1958,7 @@
             continueAction.hidden = true;
             overlay.hidden = false;
             onlineMatch = null;
-            armedAbilityId = null;
+            armedAbilityBallId = null;
             abilityControls.hidden = true;
             updateAccountUi();
           }
@@ -1823,6 +2024,14 @@
 
       function sendOwnBallStates(states = currentOwnBallStates()) {
         sendMatchSocketMessage({ type: "balls", balls: states });
+      }
+
+      function sendPlayerProfile() {
+        sendMatchSocketMessage({
+          type: "profile",
+          ballStyleId: selectedBallId,
+          abilityButtonStyleId: selectedAbilityButtonId
+        });
       }
 
       function ballTrajectory(ball) {
@@ -1902,6 +2111,8 @@
           lastPaddleSocketX = null;
           sendPaddleSocketUpdate(performance.now(), effectivePaddleWidth());
           sendOwnBallStates();
+          sendPlayerProfile();
+          updateAbilityControls(performance.now(), true);
           matchSocketHeartbeatTimer = window.setInterval(() => {
             if (matchSocket !== socket) return;
             socket.heartbeatSentAt = performance.now();
@@ -1928,8 +2139,14 @@
               data.state.opponentPaddle,
               data.state.opponentStateAtMs
             );
+            if (data.opponentProfile) {
+              opponentBallStyleId = data.opponentProfile.ballStyleId;
+              opponentAbilityButtonStyleId =
+                data.opponentProfile.abilityButtonStyleId;
+            }
             match.opponent = data.state.opponent;
             match.opponentScore = data.state.opponentScore;
+            updateAbilityControls(performance.now(), true);
             return;
           }
           if (
@@ -1950,6 +2167,24 @@
             updateOpponentBalls(null, data.paddle, data.atMs);
           } else if (data.type === "balls" && Array.isArray(data.balls)) {
             updateOpponentBalls(data.balls, null, data.atMs, true);
+          } else if (data.type === "profile") {
+            opponentBallStyleId = data.ballStyleId;
+            opponentAbilityButtonStyleId = data.abilityButtonStyleId;
+            updateAbilityControls(performance.now(), true);
+          } else if (data.type === "effect") {
+            const ability = abilityByBallId[data.ballStyleId];
+            if (!ability || ability.target !== "opponent") return;
+            if (effectShieldCharges > 0) {
+              effectShieldCharges -= 1;
+              status.textContent =
+                `${data.sender}님의 ${ability.name} 효과를 네온 장벽이 막았습니다.`;
+              return;
+            }
+            const newBalls = [];
+            applyAbilityEffect(ability, performance.now(), balls, newBalls);
+            for (const ball of newBalls) balls.push(ball);
+            status.textContent = `${data.sender}님이 나에게 ${ability.name} 효과를 주었습니다.`;
+            sendOwnBallStates();
           }
         };
         socket.onclose = () => {
@@ -2353,6 +2588,7 @@
           x: Math.max(BALL_RADIUS, Math.min(width - BALL_RADIUS, width / 2 - initialVelocityX * initialFlightFrames)),
           y: height * 0.22,
           radius: BALL_RADIUS,
+          baseRadius: BALL_RADIUS,
           vx: initialVelocityX,
           vy: initialVelocityY,
           boostUntil: 0,
@@ -2362,22 +2598,36 @@
         lastOpponentBallsAtMs = 0;
         opponentPaddle = null;
         splitHitsRemaining = 0;
-        splitCharge = 0;
-        splitPending = false;
         mergeHitCharge = 0;
         splitEffectUntil = 0;
         nightUntil = 0;
         flashStarted = 0;
         flashUntil = 0;
-        lastFlashAt = -Infinity;
         slowUntil = 0;
-        lastSlowAt = -Infinity;
         widePaddleUntil = 0;
         lastWideAt = -Infinity;
         shieldCharges = 0;
+        effectShieldCharges = 0;
         doublePointsRemaining = 0;
         comboPointsRemaining = 0;
         precisionUntil = 0;
+        paddleSpeedUntil = 0;
+        paddleSpeedMultiplier = 1;
+        paddleFrozenUntil = 0;
+        paddleSlowUntil = 0;
+        paddleShrinkUntil = 0;
+        ballsFrozenUntil = 0;
+        gravityUntil = 0;
+        orbitUntil = 0;
+        orbitDirection = 1;
+        reverseControlsUntil = 0;
+        randomPaddleUntil = 0;
+        shrinkBallsUntil = 0;
+        hiddenBallsUntil = 0;
+        eclipseUntil = 0;
+        randomBouncePending = false;
+        pulseBallsUntil = 0;
+        nextBallPulseAt = 0;
         status.textContent = `받은 횟수: ${score} · 웨이브 ${currentWave}`;
       }
 
@@ -2486,12 +2736,6 @@
         if (splitHitsRemaining > 0) {
           ctx.fillStyle = "#d7a8ff";
           ctx.fillText(`합체까지 ${splitHitsRemaining} (${mergeHitCharge}/2)`, 158, 27);
-        } else if (splitPending) {
-          ctx.fillStyle = "#ffe99a";
-          ctx.fillText("분열까지 1회", 158, 27);
-        } else if (splitCharge > 0) {
-          ctx.fillStyle = "#d7a8ff";
-          ctx.fillText("분열 확률 확인 중", 158, 27);
         }
         if ([...balls, ...opponentBalls].some(ball => ball.boostUntil > time)) {
           ctx.fillStyle = "#ffd166";
@@ -2514,6 +2758,10 @@
           ctx.moveTo(0, height - 5);
           ctx.lineTo(width, height - 5);
           ctx.stroke();
+        }
+        if (effectShieldCharges > 0) {
+          ctx.fillStyle = "#59f5d0";
+          ctx.fillText(`능력 방어 ${effectShieldCharges}`, 16, 128);
         }
         if (doublePointsRemaining > 0) {
           ctx.fillStyle = "#ffd166";
@@ -2550,7 +2798,8 @@
             const alpha = 1 - (time - point.time) / 520;
             ctx.save();
             if (ball.isOpponent) ctx.filter = opponentColorFilter(style.color);
-            ctx.globalAlpha = alpha * 0.55;
+            ctx.globalAlpha = alpha * 0.55 *
+              (time < hiddenBallsUntil && !ball.isOpponent ? 0.12 : 1);
             ctx.fillStyle = ball.isOpponent ? style.color : "#ffb84d";
             ctx.beginPath();
             ctx.arc(point.x, point.y, ball.radius * alpha, 0, Math.PI * 2);
@@ -2559,6 +2808,7 @@
           }
           ctx.globalAlpha = 1;
           ctx.save();
+          if (time < hiddenBallsUntil && !ball.isOpponent) ctx.globalAlpha = 0.12;
           ctx.shadowColor = ball.isOpponent
             ? style.color
             : isBoosted ? "#ff9d32" : "#71c7ff";
@@ -2906,6 +3156,10 @@
           ctx.fillStyle = `rgba(238, 246, 255, ${opacity})`;
           ctx.fillRect(0, 0, width, height);
         }
+        if (time < eclipseUntil) {
+          ctx.fillStyle = "rgba(0, 0, 8, 0.88)";
+          ctx.fillRect(0, 0, width, height);
+        }
       }
 
       function finish() {
@@ -3086,27 +3340,53 @@
           balls.filter(ball => !ball.isOpponent)
             .map(ball => [ball.id, ballTrajectory(ball)])
         );
-        if (pointerActive) {
-          const dragDelta = paddle.targetX - paddle.x;
-          const maxDragStep = 7 * frameScale;
-          paddle.x += Math.max(-maxDragStep, Math.min(maxDragStep, dragDelta));
-        } else {
-          const direction = Number(keys.right) - Number(keys.left);
-          paddle.x += direction * paddle.speed * frameScale;
-        }
         const paddleWidth = effectivePaddleWidth(time);
+        const paddleSpeedFactor = (time < paddleSpeedUntil ? paddleSpeedMultiplier : 1) *
+          (time < paddleSlowUntil ? 0.45 : 1);
+        if (time >= paddleFrozenUntil) {
+          if (pointerActive) {
+            const dragDelta = paddle.targetX - paddle.x;
+            const maxDragStep = 7 * paddleSpeedFactor * frameScale;
+            paddle.x += Math.max(-maxDragStep, Math.min(maxDragStep, dragDelta));
+          } else {
+            let direction = Number(keys.right) - Number(keys.left);
+            if (time < reverseControlsUntil) direction *= -1;
+            paddle.x += direction * paddle.speed * paddleSpeedFactor * frameScale;
+          }
+          if (time < randomPaddleUntil) {
+            paddle.x += (Math.random() - 0.5) * 14 * frameScale;
+          }
+        }
         paddle.x = Math.max(0, Math.min(width - paddleWidth, paddle.x));
         if (onlineMatch) sendPaddleSocketUpdate(time, paddleWidth);
         updateOpponentBallPositions(frameScale);
 
-        const ballFrameScale = time < slowUntil ? frameScale * 0.65 : frameScale;
+        let ballFrameScale = time < slowUntil ? frameScale * 0.65 : frameScale;
+        if (time < ballsFrozenUntil) ballFrameScale = 0;
         const newBalls = [];
         const activeBalls = balls;
         for (const ball of activeBalls) {
+          if (!Number.isFinite(ball.baseRadius)) ball.baseRadius = ball.radius;
+          ball.radius = time < shrinkBallsUntil
+            ? ball.baseRadius * 0.58
+            : ball.baseRadius;
           if (ball.boostUntil && time >= ball.boostUntil) {
             ball.vx /= BOOST_MULTIPLIER;
             ball.vy /= BOOST_MULTIPLIER;
             ball.boostUntil = 0;
+            ball.trail = [];
+          }
+          if (time >= ballsFrozenUntil && time < gravityUntil) {
+            ball.vy += 0.025 * frameScale;
+          }
+          if (time >= ballsFrozenUntil && time < orbitUntil) {
+            const angle = 0.018 * frameScale * orbitDirection;
+            const velocityX = ball.vx;
+            ball.vx = velocityX * Math.cos(angle) - ball.vy * Math.sin(angle);
+            ball.vy = velocityX * Math.sin(angle) + ball.vy * Math.cos(angle);
+          }
+          if (time >= ballsFrozenUntil && time < pulseBallsUntil && time >= nextBallPulseAt) {
+            ball.vx = -ball.vx;
             ball.trail = [];
           }
           if (ball.boostUntil) ball.trail.push({ x: ball.x, y: ball.y, time });
@@ -3137,7 +3417,7 @@
             ball.x - ball.radius <= opponentPaddle.x + opponentPaddle.width;
           const hitOwnPaddle = overlapsOwnPaddle;
           const hitOpponentPaddle = !hitOwnPaddle && overlapsOpponentPaddle;
-          const crossedPaddle = ball.vy > 0 &&
+          const crossedPaddle = time >= ballsFrozenUntil && ball.vy > 0 &&
             previousBottom <= paddle.y && ballBottom >= paddle.y;
           if (crossedPaddle && hitOpponentPaddle) {
             ball.y = paddle.y - ball.radius;
@@ -3168,7 +3448,9 @@
               currentWave = reachedWave;
               notices.push(`웨이브 ${currentWave}`);
             }
-            if (Math.random() < effectChance(RANDOM_BOUNCE_CHANCE)) {
+            const forceRandomBounce = randomBouncePending;
+            randomBouncePending = false;
+            if (forceRandomBounce || Math.random() < effectChance(RANDOM_BOUNCE_CHANCE)) {
               const speed = Math.hypot(ball.vx, ball.vy);
               const currentAngle = Math.atan2(ball.vx, -ball.vy);
               const angleOffset = (Math.random() * 2 - 1) * Math.PI / 12;
@@ -3178,7 +3460,15 @@
               notices.push("튕김 각도 변화");
             }
 
-            if (onlineMatch && armedAbilityId) {
+            if (splitHitsRemaining > 0) {
+              mergeHitCharge += 1;
+              if (mergeHitCharge >= 2) {
+                mergeHitCharge = 0;
+                splitHitsRemaining -= 1;
+              }
+            }
+
+            if (onlineMatch && armedAbilityBallId) {
               activateOnlineAbility(
                 ball,
                 time,
@@ -3188,84 +3478,14 @@
               );
             }
 
-            if (splitHitsRemaining > 0) {
-              mergeHitCharge += 1;
-              if (mergeHitCharge >= 2) {
-                mergeHitCharge = 0;
-                splitHitsRemaining -= 1;
-              }
-            } else if (splitPending) {
-              splitPending = false;
-              splitHitsRemaining = 3;
-              mergeHitCharge = 0;
-              splitEffectUntil = time + 900;
-              const splitDirection = ball.vx >= 0 ? 1 : -1;
-              const splitSpeed = Math.max(1.8, Math.min(4.5, Math.abs(ball.vx) * 0.8));
-              const splitSide = ball.x < width / 2 ? 1 : -1;
-              const splitX = Math.max(
-                BALL_RADIUS,
-                Math.min(width - BALL_RADIUS, ball.x + splitSide * ball.radius * 2.25)
-              );
-              ball.vx = splitDirection * splitSpeed;
-              newBalls.push({
-                ...ball,
-                id: newBallId(),
-                x: splitX,
-                y: Math.max(BALL_RADIUS, ball.y - ball.radius * 0.3),
-                vx: -splitDirection * splitSpeed,
-                vy: ball.vy * 0.8,
-                trail: []
-              });
-              notices.push("공 분열 성공");
-            } else if (balls.length === 1) {
-              splitCharge += 1;
-              if (splitCharge >= 2) {
-                splitCharge = 0;
-                if (Math.random() < effectChance(SPLIT_CHANCE)) {
-                  splitPending = true;
-                  notices.push("분열 준비");
-                } else {
-                  notices.push("이번엔 분열하지 않음");
-                }
-              }
-            }
-
-            if (Math.random() < effectChance(NIGHT_CHANCE)) nightUntil = time + NIGHT_DURATION;
             if (time >= widePaddleUntil && time - lastWideAt >= BUFF_COOLDOWN &&
                 Math.random() < effectChance(WAVE_BUFF_CHANCE)) {
               widePaddleUntil = time + WIDE_PADDLE_DURATION;
               lastWideAt = time;
               notices.push("패들 확장");
             }
-            if (time - lastFlashAt >= 4000 && Math.random() < effectChance(0.08)) {
-              flashStarted = time;
-              flashUntil = time + FLASH_DURATION;
-              lastFlashAt = time;
-              notices.push("섬광");
-              playFlashTone();
-            }
-            const slowTriggered = time >= slowUntil &&
-              time - lastSlowAt >= BUFF_COOLDOWN &&
-              Math.random() < effectChance(WAVE_BUFF_CHANCE);
-            if (slowTriggered) {
-              lastSlowAt = time;
-              const effectBalls = [...balls, ...newBalls];
-              const boostedBalls = effectBalls.filter(activeBall => activeBall.boostUntil > time);
-              if (boostedBalls.length > 0) {
-                for (const boostedBall of boostedBalls) {
-                  boostedBall.vx /= BOOST_MULTIPLIER;
-                  boostedBall.vy /= BOOST_MULTIPLIER;
-                  boostedBall.boostUntil = 0;
-                  boostedBall.trail = [];
-                }
-                notices.push("부스트 해제");
-              } else {
-                slowUntil = time + SLOW_DURATION;
-                notices.push("시간 왜곡");
-              }
-            }
             const effectBalls = [...balls, ...newBalls];
-            if (!slowTriggered && !effectBalls.some(activeBall => activeBall.boostUntil > time) &&
+            if (!effectBalls.some(activeBall => activeBall.boostUntil > time) &&
                 Math.random() < effectChance(BOOST_CHANCE)) {
               for (const activeBall of effectBalls) {
                 activeBall.vx *= BOOST_MULTIPLIER;
@@ -3323,10 +3543,10 @@
             persistProgress();
             updatePointsDisplay();
             status.textContent = persistenceWarning ||
-              `받은 횟수 ${score} · 포인트 +${earnedPoints}${onlineMatch ? ` · 대전 ${onlineMatch.opponent} ${onlineMatch.opponentScore}회` : ""}${notices.length ? ` · ${notices.join(", ")}` : ""}${splitHitsRemaining ? ` · 합체까지 ${splitHitsRemaining}회 (${mergeHitCharge}/2)` : splitPending ? " · 다음 반환 시 분열" : splitCharge ? " · 분열 확률 확인 중" : ""}`;
+              `받은 횟수 ${score} · 포인트 +${earnedPoints}${onlineMatch ? ` · 대전 ${onlineMatch.opponent} ${onlineMatch.opponentScore}회` : ""}${notices.length ? ` · ${notices.join(", ")}` : ""}${splitHitsRemaining ? ` · 합체까지 ${splitHitsRemaining}회 (${mergeHitCharge}/2)` : ""}`;
           }
 
-          if (ball.y - ball.radius > height) {
+          if (time >= ballsFrozenUntil && ball.y - ball.radius > height) {
             if (shieldCharges > 0) {
               shieldCharges -= 1;
               ball.y = height - ball.radius;
@@ -3343,6 +3563,9 @@
         for (const newBall of newBalls) {
           if (newBall.isOpponent) opponentBalls.push(newBall);
           else balls.push(newBall);
+        }
+        if (time < pulseBallsUntil && time >= nextBallPulseAt) {
+          nextBallPulseAt = time + 900;
         }
         resolveBallCollisions([...balls, ...opponentBalls]);
         if (splitHitsRemaining === 0 && balls.length > 1) {
@@ -3436,7 +3659,11 @@
         const rect = canvas.getBoundingClientRect();
         const scaleX = width / rect.width;
         const paddleWidth = effectivePaddleWidth();
-        paddle.targetX = (event.clientX - rect.left) * scaleX - paddleWidth / 2;
+        const pointerX = (event.clientX - rect.left) * scaleX;
+        const targetCenter = performance.now() < reverseControlsUntil
+          ? width - pointerX
+          : pointerX;
+        paddle.targetX = targetCenter - paddleWidth / 2;
         paddle.targetX = Math.max(0, Math.min(width - paddleWidth, paddle.targetX));
         if (!running) {
           paddle.x = paddle.targetX;
@@ -3471,10 +3698,7 @@
 
       bindHoldButton("left-button", "left");
       bindHoldButton("right-button", "right");
-      abilityControls.addEventListener("click", event => {
-        const button = event.target.closest("[data-ability-id]");
-        if (button) selectOnlineAbility(button.dataset.abilityId);
-      });
+      ownAbilityButton.addEventListener("click", selectOnlineAbility);
 
       window.addEventListener("keydown", (event) => {
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") event.preventDefault();
