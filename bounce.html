@@ -170,6 +170,17 @@
     .ball-preview.pixel { border: 0; border-radius: 3px; background: repeating-conic-gradient(var(--ball-color) 0 25%, #f5ffff 0 50%) 0 0 / 12px 12px; }
     .ball-preview.prism { border: 0; border-radius: 0; clip-path: polygon(50% 0, 100% 76%, 50% 100%, 0 76%); background: linear-gradient(135deg, #fff, var(--ball-color) 48%, #69eaff); }
     .ball-preview.vortex { border: 3px solid #cfe4ff; background: conic-gradient(from 25deg, var(--ball-color), #171943, var(--ball-color)); }
+    .ability-button-preview {
+      display: grid;
+      width: 40px;
+      height: 30px;
+      place-items: center;
+      border: 1px solid color-mix(in srgb, var(--ball-color), white 35%);
+      border-radius: 8px;
+      background: linear-gradient(145deg, color-mix(in srgb, var(--ball-color), white 18%), color-mix(in srgb, var(--ball-color), black 20%));
+      box-shadow: 0 3px 0 color-mix(in srgb, var(--ball-color), black 45%);
+    }
+    .ability-button-preview::after { content: ""; width: 10px; height: 10px; border: 2px solid #fff; border-radius: 50%; }
     .paddle-preview { width: 34px; height: 14px; border: 0; border-radius: 8px; background: var(--ball-color); }
     .paddle-preview.clock { border: 1px solid #fff1b1; background: linear-gradient(90deg, #9f5d20, #ffdb70 50%, #9f5d20); box-shadow: 0 0 10px #ffdb7077; }
     .background-preview { width: 32px; height: 32px; border-radius: 8px; background: linear-gradient(145deg, var(--bg-top), var(--bg-middle), var(--bg-bottom)); }
@@ -190,6 +201,41 @@
     .game-toolbar { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; width: min(100%, 150px); margin: 0 0 10px auto; }
     .game-toolbar button { min-width: 0; min-height: 42px; padding: 5px; font-size: .9rem; }
     .game-toolbar .icon-button { font-size: 1.45rem; line-height: 1; }
+    .ability-controls {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    .ability-controls[hidden] { display: none; }
+    .ability-button {
+      --cooldown-progress: 100%;
+      min-width: 0;
+      min-height: 54px;
+      display: grid;
+      align-content: center;
+      gap: 2px;
+      padding: 5px 4px;
+      border-color: color-mix(in srgb, var(--ability-color), white 45%);
+      background: linear-gradient(90deg, var(--ability-color) 0%, var(--ability-color) var(--cooldown-progress), #303746 var(--cooldown-progress), #303746 100%);
+      box-shadow: 0 5px 0 color-mix(in srgb, var(--ability-color), black 48%), 0 8px 14px #0006;
+      font-size: .82rem;
+      line-height: 1.15;
+      transition: background-size .1s linear, transform .08s ease, box-shadow .08s ease;
+    }
+    .ability-button .ability-label { font-weight: 700; }
+    .ability-button .ability-cooldown-label { font-size: .7rem; opacity: .9; }
+    .ability-button.is-armed,
+    .ability-button.is-cooling {
+      border-color: #3c424c;
+      background: linear-gradient(90deg, var(--ability-color) 0%, var(--ability-color) var(--cooldown-progress), #303746 var(--cooldown-progress), #303746 100%);
+      box-shadow: 0 1px 0 #121722, 0 2px 5px #0008;
+      transform: translateY(4px);
+    }
+    .ability-button.is-armed {
+      filter: brightness(.48) saturate(.55);
+    }
+    .ability-button:disabled { opacity: 1; }
     .pause-glyph { display: flex; align-items: center; justify-content: center; gap: 4px; width: 20px; height: 20px; }
     .pause-glyph i { display: block; width: 3px; height: 16px; border-radius: 2px; background: currentColor; }
     .play-glyph { display: none; width: 0; height: 0; margin-left: 3px; border-top: 9px solid transparent; border-bottom: 9px solid transparent; border-left: 13px solid currentColor; }
@@ -251,6 +297,12 @@
 
     .controls button { width: min(42vw, 150px); }
     .status { min-height: 1.5em; margin: 10px 0 0; color: #c4d1e2; }
+
+    @media (max-width: 480px) {
+      .ability-controls { gap: 5px; }
+      .ability-button { min-height: 50px; font-size: .72rem; }
+      .ability-button .ability-cooldown-label { font-size: .64rem; }
+    }
 
     @media (max-height: 560px) and (orientation: landscape) {
       body { padding: 8px 20px; }
@@ -337,7 +389,7 @@
       <p>슬로우와 패들 확장은 같은 확률과 재사용 간격으로 발동합니다.</p>
       <p>보호막, 포인트 2배, 콤보 포인트, 정밀 조준, 코인 보너스 효과가 무작위로 나타납니다.</p>
       <p>온라인 대전은 웨이브 1부터 시작하며, 상대 공도 내 화면에 나타납니다. 더 오래 살아남은 플레이어가 승리합니다.</p>
-      <p>공끼리 부딪히면 무작위 각도로 튕기고, 장착한 공마다 고유한 특수 능력이 있습니다.</p>
+      <p>공끼리 부딪히면 무작위 각도로 튕깁니다. 온라인 대전에서는 능력 버튼을 눌러 다음 패들 충돌 때 보호막, 분열, 가속, 확장 능력 중 하나를 사용할 수 있습니다.</p>
       <button class="secondary" id="usage-back-button" type="button">홈으로</button>
     </section>
     <section class="message scene" id="shop-screen" hidden>
@@ -347,6 +399,7 @@
         <button class="secondary" id="balls-shop-button" type="button">공 상점</button>
         <button class="secondary" id="paddles-shop-button" type="button">패들 상점</button>
         <button class="secondary" id="backgrounds-shop-button" type="button">배경 상점</button>
+        <button class="secondary" id="ability-buttons-shop-button" type="button">능력 버튼 상점</button>
         <button class="secondary" id="shop-home-button" type="button">홈으로</button>
       </div>
     </section>
@@ -423,6 +476,24 @@
           </section>
         </div>
       </div>
+      <div class="ability-controls" id="ability-controls" role="group" aria-label="온라인 대전 능력" hidden>
+        <button class="ability-button" type="button" data-ability-id="shield" aria-pressed="false">
+          <span class="ability-label">보호막</span>
+          <span class="ability-cooldown-label">준비</span>
+        </button>
+        <button class="ability-button" type="button" data-ability-id="split" aria-pressed="false">
+          <span class="ability-label">분열</span>
+          <span class="ability-cooldown-label">준비</span>
+        </button>
+        <button class="ability-button" type="button" data-ability-id="boost" aria-pressed="false">
+          <span class="ability-label">가속</span>
+          <span class="ability-cooldown-label">준비</span>
+        </button>
+        <button class="ability-button" type="button" data-ability-id="wide" aria-pressed="false">
+          <span class="ability-label">확장</span>
+          <span class="ability-cooldown-label">준비</span>
+        </button>
+      </div>
       <div class="controls" id="controls" aria-label="터치 조작" hidden>
         <button id="left-button" type="button" aria-label="왼쪽으로 이동">◀</button>
         <button id="right-button" type="button" aria-label="오른쪽으로 이동">▶</button>
@@ -455,6 +526,7 @@
       const continueSeconds = document.getElementById("continue-seconds");
       const continueProgress = document.getElementById("continue-progress");
       const homeButton = document.getElementById("home-button");
+      const abilityControls = document.getElementById("ability-controls");
       const shopList = document.getElementById("shop-list");
       const shopCategoryTitle = document.getElementById("shop-category-title");
       const shopDescription = document.getElementById("shop-description");
@@ -541,27 +613,18 @@
         { id: "stardust", name: "별가루 공", shape: "vortex", color: "#74f0e2", price: 40000 },
         { id: "crimson-gear", name: "크림슨 기어 공", shape: "gear", color: "#ff5673", price: 42000 }
       ];
-      const ballPowerGroups = {
-        balanced: { name: "균형 반사", description: "추가 강화 없이 안정적으로 튕깁니다." },
-        shield: { name: "보호막", description: "패들에 맞히면 보호막을 충전합니다." },
-        boost: { name: "가속", description: "패들에 맞힌 공이 잠시 빨라집니다." },
-        split: { name: "분열", description: "패들에 맞히면 공 하나를 추가합니다." },
-        slow: { name: "시간 왜곡", description: "패들에 맞히면 잠시 공의 시간이 느려집니다." },
-        wide: { name: "확장", description: "패들에 맞히면 패들이 잠시 넓어집니다." },
-        points: { name: "포인트", description: "패들에 맞히면 보너스 포인트를 얻습니다." },
-        chaos: { name: "무작위 반사", description: "패들에 맞히면 공의 진행 각도를 바꿉니다." },
-        repel: { name: "충격파", description: "패들에 맞히면 주변 공을 무작위 방향으로 밀어냅니다." }
-      };
-      const ballPowerBySkin = {
-        classic: "balanced", diamond: "shield", star: "boost", ring: "repel",
-        rainbow: "split", blackhole: "slow", galaxy: "points", comet: "boost",
-        sun: "wide", crystal: "shield", neon: "boost", ice: "slow",
-        lightning: "chaos", chrono: "slow", heart: "shield", moon: "slow",
-        planet: "repel", hex: "split", flower: "points", flame: "boost",
-        gear: "wide", pixel: "split", prism: "chaos", vortex: "repel",
-        jade: "shield", ruby: "boost", sapphire: "slow", coral: "points",
-        eclipse: "slow", sunflare: "boost", stardust: "points", "crimson-gear": "wide"
-      };
+      const onlineAbilities = [
+        { id: "shield", name: "보호막", description: "막을 놓친 공 1개를 구합니다.", cooldownMs: 35000 },
+        { id: "split", name: "분열", description: "공을 하나 더 만들어 궤도를 나눕니다.", cooldownMs: 30000 },
+        { id: "boost", name: "가속", description: "내 공을 4초 동안 35% 빠르게 합니다.", cooldownMs: 24000 },
+        { id: "wide", name: "확장", description: "내 패들을 5초 동안 넓힙니다.", cooldownMs: 18000 }
+      ];
+      const abilityButtonStyles = [
+        { id: "azure", name: "하늘색 버튼", color: "#398cff", price: 6000 },
+        { id: "coral", name: "산호색 버튼", color: "#ff647c", price: 6000 },
+        { id: "gold", name: "금색 버튼", color: "#e5ad39", price: 6000 },
+        { id: "mint", name: "민트색 버튼", color: "#27bd9a", price: 6000 }
+      ];
       const paddleStyles = [
         { id: "default", name: "기본 패들", color: "#63d6b3", light: "#c8fff3", dark: "#23a88e", price: 0 },
         { id: "sunset", name: "선셋 패들", color: "#ff7b78", light: "#ffd1a8", dark: "#c83e69", price: 8000 },
@@ -612,6 +675,13 @@
       let selectedPaddleId = "default";
       let ownedBackgroundIds = ["default"];
       let selectedBackgroundId = "default";
+      let ownedAbilityButtonIds = [];
+      let selectedAbilityButtonId = "";
+      let armedAbilityId = null;
+      let lastAbilityUiUpdateAt = 0;
+      const abilityCooldownUntil = Object.fromEntries(
+        onlineAbilities.map(ability => [ability.id, 0])
+      );
       let persistenceWarning = "";
       let bgmEnabled = false;
       let bgmTrackId = "arcade";
@@ -926,75 +996,106 @@
         return `hue-rotate(${opponentHueRotation(color)}deg) saturate(1.5)`;
       }
 
-      function ballPowerFor(id) {
-        return ballPowerGroups[ballPowerBySkin[id] || "balanced"];
-      }
-
       function newBallId() {
         return window.crypto && window.crypto.randomUUID
           ? window.crypto.randomUUID()
           : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
       }
 
-      function applyBallPower(ball, time, notices, newBalls, activeBalls) {
-        const powerType = ballPowerBySkin[ball.styleId] || "balanced";
-        if (powerType === "balanced" || time < (ball.powerReadyAt || 0)) return 0;
-        if (powerType === "shield" && shieldCharges >= 2) return 0;
-        if (powerType === "split" && activeBalls.length >= 8) return 0;
-        ball.powerReadyAt = time + 6000;
+      function abilityButtonColor() {
+        return abilityButtonStyles.find(
+          style => style.id === selectedAbilityButtonId
+        )?.color || "#64748b";
+      }
 
-        if (powerType === "shield") {
-          shieldCharges += 1;
-          notices.push("공 능력: 보호막");
-        } else if (powerType === "boost") {
-          if (!ball.boostUntil) {
-            ball.vx *= BOOST_MULTIPLIER;
-            ball.vy *= BOOST_MULTIPLIER;
-          }
-          ball.boostUntil = time + BOOST_DURATION;
-          notices.push("공 능력: 가속");
-        } else if (powerType === "split") {
+      function updateAbilityControls(time = performance.now(), force = false) {
+        if (!force && time - lastAbilityUiUpdateAt < 100) return;
+        lastAbilityUiUpdateAt = time;
+        for (const button of abilityControls.querySelectorAll("[data-ability-id]")) {
+          const ability = onlineAbilities.find(item => item.id === button.dataset.abilityId);
+          if (!ability) continue;
+          const remaining = Math.max(
+            0,
+            (abilityCooldownUntil[ability.id] || 0) - time
+          );
+          const progress = 100 * (1 - remaining / ability.cooldownMs);
+          const armed = armedAbilityId === ability.id;
+          button.style.setProperty("--ability-color", abilityButtonColor());
+          button.style.setProperty("--cooldown-progress", `${progress}%`);
+          button.classList.toggle("is-armed", armed);
+          button.classList.toggle("is-cooling", remaining > 0);
+          button.setAttribute("aria-pressed", String(armed));
+          button.disabled = armed || remaining > 0 || !onlineMatch;
+          button.querySelector(".ability-cooldown-label").textContent = armed
+            ? "다음 패들 충돌"
+            : remaining > 0
+              ? `${(remaining / 1000).toFixed(1)}초`
+              : "준비";
+        }
+      }
+
+      function selectOnlineAbility(abilityId) {
+        const ability = onlineAbilities.find(item => item.id === abilityId);
+        if (
+          !onlineMatch ||
+          !ability ||
+          abilityCooldownUntil[abilityId] > performance.now()
+        ) {
+          return;
+        }
+        armedAbilityId = abilityId;
+        updateAbilityControls(performance.now(), true);
+      }
+
+      function activateOnlineAbility(ball, time, notices, newBalls, activeBalls) {
+        if (!onlineMatch || !armedAbilityId) return false;
+        const ability = onlineAbilities.find(item => item.id === armedAbilityId);
+        if (!ability) {
+          armedAbilityId = null;
+          return false;
+        }
+        if (ability.id === "shield") {
+          if (shieldCharges > 0) return false;
+          shieldCharges = 1;
+          notices.push("능력 사용: 보호막");
+        } else if (ability.id === "split") {
+          if (activeBalls.length >= 8) return false;
           splitHitsRemaining = Math.max(splitHitsRemaining, 3);
           mergeHitCharge = 0;
           splitEffectUntil = time + 900;
-          const direction = Math.random() < 0.5 ? -1 : 1;
+          const direction = ball.x < width / 2 ? 1 : -1;
           newBalls.push({
             ...ball,
             id: newBallId(),
-            x: Math.max(ball.radius, Math.min(width - ball.radius, ball.x + direction * ball.radius * 2.4)),
+            x: Math.max(
+              ball.radius,
+              Math.min(width - ball.radius, ball.x + direction * ball.radius * 2.4)
+            ),
             vx: -ball.vx,
             vy: ball.vy * 0.9,
-            powerReadyAt: time + 6000,
             trail: []
           });
-          notices.push("공 능력: 추가 공");
-        } else if (powerType === "slow") {
-          slowUntil = time + SLOW_DURATION;
-          notices.push("공 능력: 시간 왜곡");
-        } else if (powerType === "wide") {
-          widePaddleUntil = time + WIDE_PADDLE_DURATION;
-          notices.push("공 능력: 패들 확장");
-        } else if (powerType === "points") {
-          notices.push("공 능력: 포인트 +250");
-          return 250;
-        } else if (powerType === "chaos") {
-          const speed = Math.hypot(ball.vx, ball.vy);
-          const angle = Math.PI + Math.random() * Math.PI;
-          ball.vx = Math.cos(angle) * speed;
-          ball.vy = Math.sin(angle) * speed;
-          notices.push("공 능력: 무작위 반사");
-        } else if (powerType === "repel") {
-          for (const otherBall of activeBalls) {
-            if (otherBall === ball) continue;
-            const speed = Math.hypot(otherBall.vx, otherBall.vy);
-            const angle = Math.atan2(otherBall.y - ball.y, otherBall.x - ball.x) +
-              (Math.random() - 0.5) * Math.PI / 3;
-            otherBall.vx = Math.cos(angle) * speed;
-            otherBall.vy = Math.sin(angle) * speed;
+          notices.push("능력 사용: 분열");
+        } else if (ability.id === "boost") {
+          for (const activeBall of activeBalls) {
+            if (activeBall.boostUntil <= time) {
+              activeBall.vx *= BOOST_MULTIPLIER;
+              activeBall.vy *= BOOST_MULTIPLIER;
+            }
+            activeBall.boostUntil = time + BOOST_DURATION;
+            activeBall.trail = [];
           }
-          notices.push("공 능력: 충격파");
+          notices.push("능력 사용: 가속");
+        } else if (ability.id === "wide") {
+          widePaddleUntil = time + WIDE_PADDLE_DURATION;
+          notices.push("능력 사용: 확장");
+        } else {
+          return false;
         }
-        return 0;
+        abilityCooldownUntil[ability.id] = time + ability.cooldownMs;
+        armedAbilityId = null;
+        updateAbilityControls(time, true);
+        return true;
       }
 
       function effectivePaddleWidth(time = performance.now()) {
@@ -1026,6 +1127,8 @@
             selectedPaddleId,
             ownedBackgroundIds,
             selectedBackgroundId,
+            ownedAbilityButtonIds,
+            selectedAbilityButtonId,
             settings: { bgmEnabled, bgmTrackId, sfxEnabled, bgmVolume, sfxVolume }
           }));
         } catch (error) {
@@ -1054,6 +1157,14 @@
           const validBackgrounds = new Set(backgroundStyles.map(style => style.id));
           ownedBackgroundIds = [...new Set(["default", ...(Array.isArray(saved.ownedBackgroundIds) ? saved.ownedBackgroundIds.filter(id => validBackgrounds.has(id)) : [])])];
           selectedBackgroundId = ownedBackgroundIds.includes(saved.selectedBackgroundId) ? saved.selectedBackgroundId : "default";
+          const validAbilityButtons = new Set(abilityButtonStyles.map(style => style.id));
+          ownedAbilityButtonIds = [...new Set(
+            (Array.isArray(saved.ownedAbilityButtonIds) ? saved.ownedAbilityButtonIds : [])
+              .filter(id => validAbilityButtons.has(id))
+          )];
+          selectedAbilityButtonId = ownedAbilityButtonIds.includes(saved.selectedAbilityButtonId)
+            ? saved.selectedAbilityButtonId
+            : "";
           if (saved.settings && typeof saved.settings === "object") {
             bgmEnabled = saved.settings.bgmEnabled === true;
             sfxEnabled = saved.settings.sfxEnabled !== false;
@@ -1093,24 +1204,35 @@
             description: "구매한 배경 테마는 게임에 적용됩니다."
           };
         }
+        if (category === "ability-buttons") {
+          return {
+            items: abilityButtonStyles,
+            ownedIds: ownedAbilityButtonIds,
+            selectedId: selectedAbilityButtonId,
+            title: "능력 버튼 상점",
+            description: "네 가지 능력 버튼은 모두 사용할 수 있고, 구매한 색상은 대전 버튼에 적용됩니다."
+          };
+        }
         return {
           items: ballStyles,
           ownedIds: ownedBallIds,
           selectedId: selectedBallId,
           title: "공 상점",
-          description: "공의 모양과 색상을 미리 볼 수 있어요."
+          description: "공의 모양과 색상을 미리 볼 수 있어요. 온라인 능력은 대전 중 버튼으로 선택합니다."
         };
       }
 
       function selectShopItem(category, id) {
         if (category === "paddles") selectedPaddleId = id;
         else if (category === "backgrounds") selectedBackgroundId = id;
+        else if (category === "ability-buttons") selectedAbilityButtonId = id;
         else selectedBallId = id;
       }
 
       function addOwnedShopItem(category, id) {
         if (category === "paddles") ownedPaddleIds.push(id);
         else if (category === "backgrounds") ownedBackgroundIds.push(id);
+        else if (category === "ability-buttons") ownedAbilityButtonIds.push(id);
         else ownedBallIds.push(id);
       }
 
@@ -1453,6 +1575,12 @@
           applyAccountPoints({ points: accountPoints });
         }
         onlineMatch = { id: matchId, opponent: "상대 플레이어", opponentScore: 0 };
+        armedAbilityId = null;
+        for (const ability of onlineAbilities) {
+          abilityCooldownUntil[ability.id] = 0;
+        }
+        abilityControls.hidden = false;
+        updateAbilityControls(performance.now(), true);
         lastMatchSocketSequence = 0;
         matchSocketRetryDelay = 1000;
         matchStatus.hidden = false;
@@ -1545,6 +1673,8 @@
           onlineMatch = null;
           opponentBalls = [];
           opponentPaddle = null;
+          armedAbilityId = null;
+          abilityControls.hidden = true;
           matchRetryDelay = 1000;
           onlineStatus.textContent = "대전에서 나왔어요. 다시 대전을 찾아주세요.";
           updateAccountUi();
@@ -1627,6 +1757,8 @@
             continueAction.hidden = true;
             overlay.hidden = false;
             onlineMatch = null;
+            armedAbilityId = null;
+            abilityControls.hidden = true;
             updateAccountUi();
           }
         } catch (error) {
@@ -1919,8 +2051,8 @@
               vx: projected.vx,
               vy: projected.vy,
               radius: snapshot.radius,
-              styleId: snapshot.styleId,
-              boostUntil: snapshot.boosted ? now + 350 : 0,
+              styleId: snapshot.styleId || ball.styleId || "classic",
+              boostUntil: snapshot.boosted ? now + BOOST_DURATION : 0,
               isOpponent: true
             });
             return ball;
@@ -2064,7 +2196,8 @@
 
           const preview = document.createElement("span");
           const previewType = category === "paddles" ? `paddle-preview ${style.shape || ""}` :
-            category === "backgrounds" ? `background-preview ${style.motif || ""}` : `ball-preview ${style.shape}`;
+            category === "backgrounds" ? `background-preview ${style.motif || ""}` :
+              category === "ability-buttons" ? "ability-button-preview" : `ball-preview ${style.shape}`;
           preview.className = previewType;
           preview.style.setProperty("--ball-color", style.color || style.middle);
           if (category === "backgrounds") {
@@ -2082,8 +2215,7 @@
           details.append(name, price);
           if (category === "balls") {
             const powerDescription = document.createElement("p");
-            const power = ballPowerFor(style.id);
-            powerDescription.textContent = `특수 능력 · ${power.name}: ${power.description}`;
+            powerDescription.textContent = "온라인 대전 능력은 화면 아래 버튼으로 선택해 사용할 수 있어요.";
             details.append(powerDescription);
           }
 
@@ -2098,6 +2230,7 @@
               selectShopItem(category, style.id);
               persistProgress();
               updatePointsDisplay();
+              updateAbilityControls(performance.now(), true);
               renderShop(category);
               draw();
             });
@@ -2114,6 +2247,7 @@
               selectShopItem(category, style.id);
               persistProgress();
               updatePointsDisplay();
+              updateAbilityControls(performance.now(), true);
               renderShop(category);
               draw();
             });
@@ -2395,6 +2529,9 @@
         }
 
         for (const ball of [...opponentBalls, ...balls]) {
+          const style = ballStyleFor(ball.styleId);
+          const isBoosted = ball.boostUntil > time;
+          const useBoostColor = isBoosted && !ball.isOpponent;
           if (time < splitEffectUntil) {
             const progress = 1 - (splitEffectUntil - time) / 900;
             ctx.save();
@@ -2411,24 +2548,28 @@
           ball.trail = ball.trail.filter(point => time - point.time < 520);
           for (const point of ball.trail) {
             const alpha = 1 - (time - point.time) / 520;
+            ctx.save();
+            if (ball.isOpponent) ctx.filter = opponentColorFilter(style.color);
             ctx.globalAlpha = alpha * 0.55;
-            ctx.fillStyle = "#ffb84d";
+            ctx.fillStyle = ball.isOpponent ? style.color : "#ffb84d";
             ctx.beginPath();
             ctx.arc(point.x, point.y, ball.radius * alpha, 0, Math.PI * 2);
             ctx.fill();
+            ctx.restore();
           }
           ctx.globalAlpha = 1;
           ctx.save();
-          ctx.shadowColor = ball.boostUntil > time ? "#ff9d32" : "#71c7ff";
-          ctx.shadowBlur = ball.boostUntil > time ? 24 : 14;
-          const style = ballStyleFor(ball.styleId);
+          ctx.shadowColor = ball.isOpponent
+            ? style.color
+            : isBoosted ? "#ff9d32" : "#71c7ff";
+          ctx.shadowBlur = isBoosted ? 24 : 14;
           if (ball.isOpponent) ctx.filter = opponentColorFilter(style.color);
           const ballGradient = ctx.createRadialGradient(
             ball.x - 3, ball.y - 4, 1, ball.x, ball.y, ball.radius
           );
           ballGradient.addColorStop(0, "#ffffff");
-          ballGradient.addColorStop(0.35, ball.boostUntil > time ? "#ffe39b" : "#e5f4ff");
-          ballGradient.addColorStop(1, ball.boostUntil > time ? "#ff8b38" : style.color);
+          ballGradient.addColorStop(0.35, useBoostColor ? "#ffe39b" : "#e5f4ff");
+          ballGradient.addColorStop(1, useBoostColor ? "#ff8b38" : style.color);
           ctx.fillStyle = ballGradient;
           if (style.shape === "diamond") {
             ctx.save();
@@ -2772,6 +2913,7 @@
         countdownActive = false;
         isPaused = false;
         if (onlineMatch) syncOnlineMatch(true);
+        if (onlineMatch) abilityControls.hidden = true;
         keys.left = false;
         keys.right = false;
         gameView.hidden = false;
@@ -2938,6 +3080,7 @@
 
       function update(delta) {
         const time = performance.now();
+        updateAbilityControls(time);
         const frameScale = Math.min(delta / 16.67, 2);
         const previousBallPaths = new Map(
           balls.filter(ball => !ball.isOpponent)
@@ -3035,6 +3178,16 @@
               notices.push("튕김 각도 변화");
             }
 
+            if (onlineMatch && armedAbilityId) {
+              activateOnlineAbility(
+                ball,
+                time,
+                notices,
+                newBalls,
+                [...balls, ...newBalls]
+              );
+            }
+
             if (splitHitsRemaining > 0) {
               mergeHitCharge += 1;
               if (mergeHitCharge >= 2) {
@@ -3122,13 +3275,6 @@
               }
               notices.push("전체 부스트");
             }
-            const ballPowerBonus = applyBallPower(
-              ball,
-              time,
-              notices,
-              newBalls,
-              [...balls, ...newBalls]
-            );
             let specialBonusPoints = 0;
             let activateDoublePoints = false;
             let activateComboPoints = false;
@@ -3164,7 +3310,6 @@
             if (comboPointsActive) comboPointsRemaining -= 1;
             let earnedPoints = 100;
             if (comboPointsActive) earnedPoints += 100;
-            earnedPoints += ballPowerBonus;
             earnedPoints += specialBonusPoints;
             if (Math.random() < effectChance(0.08)) {
               earnedPoints += 500;
@@ -3326,6 +3471,10 @@
 
       bindHoldButton("left-button", "left");
       bindHoldButton("right-button", "right");
+      abilityControls.addEventListener("click", event => {
+        const button = event.target.closest("[data-ability-id]");
+        if (button) selectOnlineAbility(button.dataset.abilityId);
+      });
 
       window.addEventListener("keydown", (event) => {
         if (event.key === "ArrowLeft" || event.key === "ArrowRight") event.preventDefault();
@@ -3362,6 +3511,7 @@
       document.getElementById("balls-shop-button").addEventListener("click", () => showShopCategory("balls"));
       document.getElementById("paddles-shop-button").addEventListener("click", () => showShopCategory("paddles"));
       document.getElementById("backgrounds-shop-button").addEventListener("click", () => showShopCategory("backgrounds"));
+      document.getElementById("ability-buttons-shop-button").addEventListener("click", () => showShopCategory("ability-buttons"));
       document.getElementById("shop-home-button").addEventListener("click", showHome);
       document.getElementById("category-back-button").addEventListener("click", showShopHub);
       shopSort.addEventListener("change", () => {
