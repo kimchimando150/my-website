@@ -1,4 +1,5 @@
 import argparse
+import base64
 import hashlib
 import hmac
 import json
@@ -7,6 +8,8 @@ import os
 import re
 import secrets
 import sqlite3
+import struct
+import threading
 import time
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +34,11 @@ MATCHMAKING_TIMEOUT_SECONDS = 5 * 60
 MATCH_START_DELAY_MS = 5000
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 MAX_BODY_SIZE = 16_384
+MAX_WEBSOCKET_MESSAGE_SIZE = 16_384
 RATE_LIMITS = {}
+WEBSOCKET_MATCHES = {}
+WEBSOCKET_SEQUENCES = {}
+WEBSOCKET_LOCK = threading.Lock()
 INTEGRITY_ERRORS = (sqlite3.IntegrityError,)
 if psycopg is not None:
     INTEGRITY_ERRORS += (psycopg.errors.UniqueViolation,)
@@ -376,6 +383,10 @@ def hash_token(token):
     return hashlib.sha256(token.encode("ascii")).digest()
 
 
+class WebSocketProtocolError(Exception):
+    pass
+
+
 class BounceHandler(BaseHTTPRequestHandler):
     server_version = "BounceServer/1.0"
 
@@ -464,9 +475,263 @@ class BounceHandler(BaseHTTPRequestHandler):
             return None
         return user
 
+    def read_websocket_frame(self):
+        header = self.read_websocket_bytes(2, allow_eof=True)
+        if header is None:
+            return None
+        first, second = header
+        final = bool(first & 0x80)
+        opcode = first & 0x0F
+        masked = bool(second & 0x80)
+        length = second & 0x7F
+        if not final or not masked or opcode not in (0x1, 0x8, 0x9, 0xA):
+            raise WebSocketProtocolError("지원하지 않는 WebSocket 프레임입니다.")
+        if length == 126:
+            length = struct.unpack("!H", self.read_websocket_bytes(2))[0]
+        elif length == 127:
+            length = struct.unpack("!Q", self.read_websocket_bytes(8))[0]
+        if opcode >= 0x8 and length > 125:
+            raise WebSocketProtocolError("WebSocket 제어 프레임이 너무 큽니다.")
+        if length > MAX_WEBSOCKET_MESSAGE_SIZE:
+            raise WebSocketProtocolError("WebSocket 메시지가 너무 큽니다.")
+        mask = self.read_websocket_bytes(4)
+        payload = bytearray(self.read_websocket_bytes(length) or b"")
+        for index in range(length):
+            payload[index] ^= mask[index % 4]
+        return opcode, bytes(payload)
+
+    def read_websocket_bytes(self, length, allow_eof=False):
+        chunks = bytearray()
+        while len(chunks) < length:
+            chunk = self.rfile.read(length - len(chunks))
+            if not chunk:
+                if allow_eof and not chunks:
+                    return None
+                raise WebSocketProtocolError("WebSocket 연결이 중간에 종료되었습니다.")
+            chunks.extend(chunk)
+        return bytes(chunks)
+
+    def send_websocket_frame(self, opcode, payload):
+        payload = bytes(payload)
+        header = bytearray((0x80 | opcode,))
+        if len(payload) < 126:
+            header.append(len(payload))
+        elif len(payload) <= 0xFFFF:
+            header.append(126)
+            header.extend(struct.pack("!H", len(payload)))
+        else:
+            header.append(127)
+            header.extend(struct.pack("!Q", len(payload)))
+        with self.websocket_write_lock:
+            self.wfile.write(header + payload)
+            self.wfile.flush()
+
+    def send_websocket_json(self, payload):
+        self.send_websocket_frame(
+            0x1, json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        )
+
+    def broadcast_websocket(self, payload):
+        with WEBSOCKET_LOCK:
+            WEBSOCKET_SEQUENCES[self.websocket_match_id] = (
+                WEBSOCKET_SEQUENCES.get(self.websocket_match_id, 0) + 1
+            )
+            sequence = WEBSOCKET_SEQUENCES[self.websocket_match_id]
+            recipients = list(WEBSOCKET_MATCHES.get(self.websocket_match_id, ()))
+        message = {**payload, "sequence": sequence}
+        for recipient in recipients:
+            if recipient is self:
+                continue
+            try:
+                recipient.send_websocket_json(message)
+            except OSError:
+                recipient.unregister_websocket()
+
+    def unregister_websocket(self):
+        match_id = getattr(self, "websocket_match_id", None)
+        if match_id is None:
+            return
+        with WEBSOCKET_LOCK:
+            connections = WEBSOCKET_MATCHES.get(match_id)
+            if connections:
+                connections.discard(self)
+                if not connections:
+                    WEBSOCKET_MATCHES.pop(match_id, None)
+                    WEBSOCKET_SEQUENCES.pop(match_id, None)
+        self.websocket_match_id = None
+
+    def touch_websocket_presence(self):
+        now = int(time.time())
+        if now - self.websocket_last_seen_update < 10:
+            return
+        with connect_database() as connection:
+            connection.execute(
+                "UPDATE matches SET {column} = ? WHERE id = ? AND status = 'playing'".format(
+                    column=self.websocket_seen_column
+                ),
+                (now, self.websocket_match_id),
+            )
+        self.websocket_last_seen_update = now
+
+    def handle_websocket_message(self, payload):
+        if not isinstance(payload, dict):
+            raise WebSocketProtocolError("WebSocket 메시지 형식이 올바르지 않습니다.")
+        message_type = payload.get("type")
+        if message_type == "heartbeat":
+            self.touch_websocket_presence()
+            self.send_websocket_json({
+                "type": "heartbeat",
+                "serverTimeMs": int(time.time() * 1000),
+            })
+        elif message_type == "paddle":
+            paddle = payload.get("paddle")
+            if not isinstance(paddle, dict):
+                raise WebSocketProtocolError("패들 위치 데이터가 올바르지 않습니다.")
+            x = paddle.get("x")
+            width = paddle.get("width")
+            style_id = paddle.get("styleId")
+            if (
+                any(
+                    not isinstance(value, (int, float))
+                    or isinstance(value, bool)
+                    or not math.isfinite(value)
+                    for value in (x, width)
+                )
+                or x < 0
+                or width < 16
+                or width > 256
+                or x + width > 700
+                or not isinstance(style_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", style_id)
+            ):
+                raise WebSocketProtocolError("패들 위치 데이터가 범위를 벗어났습니다.")
+            now_ms = int(time.time() * 1000)
+            if now_ms - self.websocket_last_paddle_at_ms < 10:
+                return
+            self.websocket_last_paddle_at_ms = now_ms
+            self.broadcast_websocket({
+                "type": "paddle",
+                "paddle": {"x": x, "width": width, "styleId": style_id},
+                "atMs": now_ms,
+            })
+        elif message_type == "balls":
+            try:
+                balls = self.clean_match_balls(payload.get("balls"))
+            except ValueError as error:
+                raise WebSocketProtocolError(str(error))
+            self.broadcast_websocket({
+                "type": "balls",
+                "balls": balls,
+                "atMs": int(time.time() * 1000),
+            })
+        else:
+            raise WebSocketProtocolError("알 수 없는 WebSocket 메시지입니다.")
+
+    def handle_websocket(self, match_id):
+        if not self.origin_is_valid():
+            self.send_error_json(403, "요청 출처를 확인할 수 없습니다.")
+            return
+        if (
+            self.headers.get("Upgrade", "").lower() != "websocket"
+            or "upgrade" not in self.headers.get("Connection", "").lower()
+            or self.headers.get("Sec-WebSocket-Version") != "13"
+        ):
+            self.send_error_json(400, "WebSocket 연결 요청이 올바르지 않습니다.")
+            return
+        key = self.headers.get("Sec-WebSocket-Key", "")
+        try:
+            decoded_key = base64.b64decode(key, validate=True)
+        except (ValueError, base64.binascii.Error):
+            decoded_key = b""
+        if len(decoded_key) != 16:
+            self.send_error_json(400, "WebSocket 연결 키가 올바르지 않습니다.")
+            return
+        with connect_database() as connection:
+            user = self.current_user(connection)
+            if not user:
+                self.send_error_json(401, "로그인이 필요합니다.")
+                return
+            match = connection.execute(
+                """
+                SELECT * FROM matches
+                WHERE id = ? AND (player1_id = ? OR player2_id = ?)
+                """,
+                (match_id, user["id"], user["id"]),
+            ).fetchone()
+            if not match or match["status"] != "playing":
+                self.send_error_json(404, "진행 중인 대전을 찾을 수 없습니다.")
+                return
+            is_player1 = user["id"] == match["player1_id"]
+            self.websocket_seen_column = (
+                "player1_seen" if is_player1 else "player2_seen"
+            )
+            initial_state = self.match_payload(
+                connection, match_id, user["id"], int(time.time() * 1000)
+            )
+        accept = base64.b64encode(
+            hashlib.sha1(
+                (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
+            ).digest()
+        ).decode("ascii")
+        self.send_response_only(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept)
+        self.end_headers()
+        self.wfile.flush()
+        self.websocket_write_lock = threading.Lock()
+        self.websocket_match_id = match_id
+        self.websocket_user_id = user["id"]
+        self.websocket_last_seen_update = int(time.time())
+        self.websocket_last_paddle_at_ms = 0
+        with WEBSOCKET_LOCK:
+            WEBSOCKET_MATCHES.setdefault(match_id, set()).add(self)
+            WEBSOCKET_SEQUENCES.setdefault(match_id, 0)
+            sequence = WEBSOCKET_SEQUENCES[match_id]
+        try:
+            self.send_websocket_json({
+                "type": "welcome",
+                "state": initial_state,
+                "sequence": sequence,
+            })
+            while True:
+                frame = self.read_websocket_frame()
+                if frame is None:
+                    break
+                opcode, content = frame
+                if opcode == 0x8:
+                    self.send_websocket_frame(0x8, content[:125])
+                    break
+                if opcode == 0x9:
+                    self.send_websocket_frame(0xA, content)
+                    continue
+                if opcode == 0xA:
+                    continue
+                try:
+                    payload = json.loads(content.decode("utf-8"))
+                    self.handle_websocket_message(payload)
+                except (UnicodeDecodeError, json.JSONDecodeError):
+                    self.send_websocket_frame(0x8, struct.pack("!H", 1007))
+                    break
+                except WebSocketProtocolError:
+                    self.send_websocket_frame(0x8, struct.pack("!H", 1008))
+                    break
+        except WebSocketProtocolError:
+            try:
+                self.send_websocket_frame(0x8, struct.pack("!H", 1002))
+            except OSError:
+                pass
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            self.unregister_websocket()
+            self.close_connection = True
+
     def do_GET(self):
         path = urlparse(self.path).path
-        if path == "/":
+        if path.startswith("/ws/matches/"):
+            self.handle_websocket(path.removeprefix("/ws/matches/"))
+        elif path == "/":
             self.serve_game()
         elif path == "/api/me":
             with connect_database() as connection:
@@ -1436,6 +1701,48 @@ class BounceHandler(BaseHTTPRequestHandler):
             "points": own_points,
         }
 
+    def clean_match_balls(self, balls):
+        if not isinstance(balls, list) or len(balls) > 24:
+            raise ValueError("공 상태 데이터가 올바르지 않습니다.")
+        clean_balls = []
+        for ball in balls:
+            if not isinstance(ball, dict):
+                raise ValueError("공 상태 데이터가 올바르지 않습니다.")
+            values = [ball.get(key) for key in ("x", "y", "vx", "vy", "radius")]
+            if any(
+                not isinstance(value, (int, float))
+                or isinstance(value, bool)
+                or not math.isfinite(value)
+                for value in values
+            ):
+                raise ValueError("공 위치 데이터가 올바르지 않습니다.")
+            x, y, vx, vy, radius = values
+            ball_id = ball.get("id")
+            style_id = ball.get("styleId", "classic")
+            boosted = ball.get("boosted", False)
+            if (
+                not isinstance(ball_id, str)
+                or not 1 <= len(ball_id) <= 80
+                or not isinstance(style_id, str)
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", style_id)
+                or not isinstance(boosted, bool)
+                or not (0 <= x <= 700 and 0 <= y <= 500)
+                or not (-20 <= vx <= 20 and -20 <= vy <= 20)
+                or not (2 <= radius <= 40)
+            ):
+                raise ValueError("공 상태 데이터가 범위를 벗어났습니다.")
+            clean_balls.append({
+                "id": ball_id,
+                "x": x,
+                "y": y,
+                "vx": vx,
+                "vy": vy,
+                "radius": radius,
+                "styleId": style_id,
+                "boosted": boosted,
+            })
+        return clean_balls
+
     def update_match_state(self, match_id, payload):
         score = payload.get("score")
         finished = payload.get("finished", False)
@@ -1447,8 +1754,10 @@ class BounceHandler(BaseHTTPRequestHandler):
         if not isinstance(finished, bool):
             self.send_error_json(400, "대전 상태 값이 올바르지 않습니다.")
             return
-        if not isinstance(balls, list) or len(balls) > 24:
-            self.send_error_json(400, "공 상태 데이터가 올바르지 않습니다.")
+        try:
+            clean_balls = self.clean_match_balls(balls)
+        except ValueError as error:
+            self.send_error_json(400, str(error))
             return
         if not isinstance(paddle, dict):
             self.send_error_json(400, "패들 상태 데이터가 올바르지 않습니다.")
@@ -1472,45 +1781,6 @@ class BounceHandler(BaseHTTPRequestHandler):
         ):
             self.send_error_json(400, "패들 위치 데이터가 범위를 벗어났습니다.")
             return
-        clean_balls = []
-        for ball in balls:
-            if not isinstance(ball, dict):
-                self.send_error_json(400, "공 상태 데이터가 올바르지 않습니다.")
-                return
-            values = [ball.get(key) for key in ("x", "y", "vx", "vy", "radius")]
-            if any(
-                not isinstance(value, (int, float))
-                or isinstance(value, bool)
-                or not math.isfinite(value)
-                for value in values
-            ):
-                self.send_error_json(400, "공 위치 데이터가 올바르지 않습니다.")
-                return
-            x, y, vx, vy, radius = values
-            ball_id = ball.get("id")
-            style_id = ball.get("styleId", "classic")
-            if (
-                not isinstance(ball_id, str)
-                or not 1 <= len(ball_id) <= 80
-                or not isinstance(style_id, str)
-                or not re.fullmatch(r"[A-Za-z0-9_-]{1,40}", style_id)
-                or not (0 <= x <= 700 and 0 <= y <= 500)
-                or not (-20 <= vx <= 20 and -20 <= vy <= 20)
-                or not (2 <= radius <= 40)
-            ):
-                self.send_error_json(400, "공 상태 데이터가 범위를 벗어났습니다.")
-                return
-            clean_balls.append({
-                "id": ball_id,
-                "x": x,
-                "y": y,
-                "vx": vx,
-                "vy": vy,
-                "radius": radius,
-                "styleId": style_id,
-                "boosted": bool(ball.get("boosted")),
-            })
-
         now = int(time.time())
         now_ms = int(time.time() * 1000)
         with connect_database() as connection:
