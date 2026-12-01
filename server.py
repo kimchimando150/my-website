@@ -35,6 +35,19 @@ MATCH_START_DELAY_MS = 5000
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 MAX_BODY_SIZE = 16_384
 MAX_WEBSOCKET_MESSAGE_SIZE = 16_384
+BALL_STYLE_IDS = frozenset({
+    "classic", "diamond", "star", "ring", "rainbow", "blackhole", "galaxy",
+    "comet", "sun", "crystal", "neon", "ice", "lightning", "chrono", "heart",
+    "moon", "planet", "hex", "flower", "flame", "gear", "pixel", "prism",
+    "vortex", "jade", "ruby", "sapphire", "coral", "eclipse", "sunflare",
+    "stardust", "crimson-gear",
+})
+OPPONENT_ABILITY_IDS = frozenset({
+    "rainbow", "blackhole", "comet", "ice", "lightning", "chrono", "moon",
+    "hex", "flame", "gear", "pixel", "prism", "vortex", "ruby", "coral",
+    "eclipse", "sunflare", "stardust", "crimson-gear",
+})
+ABILITY_BUTTON_STYLE_IDS = frozenset({"", "azure", "coral", "gold", "mint"})
 RATE_LIMITS = {}
 WEBSOCKET_MATCHES = {}
 WEBSOCKET_SEQUENCES = {}
@@ -624,6 +637,36 @@ class BounceHandler(BaseHTTPRequestHandler):
                 "balls": balls,
                 "atMs": int(time.time() * 1000),
             })
+        elif message_type == "profile":
+            ball_style_id = payload.get("ballStyleId")
+            button_style_id = payload.get("abilityButtonStyleId")
+            if (
+                not isinstance(ball_style_id, str)
+                or ball_style_id not in BALL_STYLE_IDS
+                or not isinstance(button_style_id, str)
+                or button_style_id not in ABILITY_BUTTON_STYLE_IDS
+            ):
+                raise WebSocketProtocolError("플레이어 능력 프로필이 올바르지 않습니다.")
+            self.websocket_profile = {
+                "ballStyleId": ball_style_id,
+                "abilityButtonStyleId": button_style_id,
+                "sender": self.websocket_username,
+            }
+            self.broadcast_websocket({
+                "type": "profile",
+                "ballStyleId": ball_style_id,
+                "abilityButtonStyleId": button_style_id,
+                "sender": self.websocket_username,
+            })
+        elif message_type == "effect":
+            ball_style_id = payload.get("ballStyleId")
+            if not isinstance(ball_style_id, str) or ball_style_id not in OPPONENT_ABILITY_IDS:
+                raise WebSocketProtocolError("상대에게 보낼 수 없는 능력입니다.")
+            self.broadcast_websocket({
+                "type": "effect",
+                "ballStyleId": ball_style_id,
+                "sender": self.websocket_username,
+            })
         else:
             raise WebSocketProtocolError("알 수 없는 WebSocket 메시지입니다.")
 
@@ -682,16 +725,24 @@ class BounceHandler(BaseHTTPRequestHandler):
         self.websocket_write_lock = threading.Lock()
         self.websocket_match_id = match_id
         self.websocket_user_id = user["id"]
+        self.websocket_username = user["username"]
+        self.websocket_profile = None
         self.websocket_last_seen_update = int(time.time())
         self.websocket_last_paddle_at_ms = 0
         with WEBSOCKET_LOCK:
             WEBSOCKET_MATCHES.setdefault(match_id, set()).add(self)
             WEBSOCKET_SEQUENCES.setdefault(match_id, 0)
             sequence = WEBSOCKET_SEQUENCES[match_id]
+            opponent_profiles = [
+                connection.websocket_profile
+                for connection in WEBSOCKET_MATCHES[match_id]
+                if connection is not self and connection.websocket_profile
+            ]
         try:
             self.send_websocket_json({
                 "type": "welcome",
                 "state": initial_state,
+                "opponentProfile": opponent_profiles[0] if opponent_profiles else None,
                 "sequence": sequence,
             })
             while True:
