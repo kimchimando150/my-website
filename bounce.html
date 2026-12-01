@@ -480,6 +480,15 @@
       let matchmakingTimer = 0;
       let matchPollingTimer = 0;
       let matchRetryDelay = 1000;
+      let matchSocket = null;
+      let matchSocketReconnectTimer = 0;
+      let matchSocketRetryDelay = 1000;
+      let matchSocketHeartbeatTimer = 0;
+      let lastMatchSocketSequence = 0;
+      let lastPaddleSocketSentAt = 0;
+      let lastPaddleSocketX = null;
+      let lastPaddleSocketWidth = null;
+      let lastPaddleSocketStyle = null;
       let onlineRequestPending = false;
       let serverClockOffsetMs = null;
       let pointsSyncPromise = null;
@@ -613,7 +622,7 @@
       const paddle = { x: 300, targetX: 300, y: height - 58, width: 128, height: 16, speed: 5.2 };
       const keys = { left: false, right: false };
       const BALL_RADIUS = 9;
-      const REMOTE_RENDER_DELAY_MS = 100;
+      const REMOTE_RENDER_DELAY_MS = 50;
       const REMOTE_MAX_EXTRAPOLATION_MS = 400;
       const REMOTE_MAX_SAMPLE_GAP_MS = 1500;
       const BOOST_CHANCE = 0.16;
@@ -646,6 +655,7 @@
       let balls = [];
       let opponentBalls = [];
       let opponentPaddle = null;
+      let lastOpponentBallsAtMs = 0;
       let running = false;
       let isPaused = false;
       let countdownActive = false;
@@ -1443,10 +1453,13 @@
           applyAccountPoints({ points: accountPoints });
         }
         onlineMatch = { id: matchId, opponent: "상대 플레이어", opponentScore: 0 };
+        lastMatchSocketSequence = 0;
+        matchSocketRetryDelay = 1000;
         matchStatus.hidden = false;
         matchStatus.textContent = "상대를 기다리는 중...";
         updateAccountUi();
         start(false, gameStartAtMs);
+        connectMatchSocket(onlineMatch);
         syncOnlineMatch();
       }
 
@@ -1521,6 +1534,7 @@
       async function leaveOnlineMatch(match, retry = false) {
         if (!match || (match.leaving && !retry)) return;
         match.leaving = true;
+        closeMatchSocket();
         window.clearTimeout(matchPollingTimer);
         matchPollingTimer = 0;
         try {
@@ -1553,18 +1567,7 @@
         let retryDelay = null;
         try {
           const playerFinished = finished || (!running && !countdownActive && !isPaused);
-          const ownBalls = playerFinished ? [] : balls.filter(ball =>
-            !ball.isOpponent && ball.x >= 0 && ball.x <= width && ball.y >= 0 && ball.y <= height
-          ).slice(0, 24).map(ball => ({
-            id: ball.id,
-            x: ball.x,
-            y: ball.y,
-            vx: ball.vx,
-            vy: ball.vy,
-            radius: ball.radius,
-            styleId: ball.styleId || selectedBallId,
-            boosted: ball.boostUntil > performance.now()
-          }));
+          const ownBalls = playerFinished ? [] : currentOwnBallStates();
           const requestStartedAt = performance.now();
           const result = await onlineApi(`/api/matches/${encodeURIComponent(match.id)}/state`, {
             method: "POST",
@@ -1598,6 +1601,7 @@
                 : `패배 · 생존 ${formatSurvivalTime(result.survivalTime)} : ${formatSurvivalTime(result.opponentSurvivalTime)}`
             : `${result.opponent} · 받은 횟수 ${result.opponentScore} · 생존 ${formatSurvivalTime(result.opponentSurvivalTime)} · ${result.opponentOnline ? "접속 중" : "연결 대기 중"}`;
           if (result.state === "completed") {
+            closeMatchSocket();
             if (Number.isSafeInteger(result.points) && result.points >= 0) {
               applyAccountPoints({ points: result.points });
             }
@@ -1635,7 +1639,7 @@
             matchPollingTimer = window.setTimeout(
               () => syncOnlineMatch(),
               retryDelay === null
-                ? Math.max(0, 300 - (performance.now() - syncStartedAt))
+                ? Math.max(0, 2000 - (performance.now() - syncStartedAt))
                 : retryDelay
             );
           }
@@ -1660,6 +1664,175 @@
         serverClockOffsetMs += Math.max(-12, Math.min(12, correction));
       }
 
+      function currentOwnBallStates() {
+        return balls.filter(ball =>
+          !ball.isOpponent &&
+          ball.x >= 0 && ball.x <= width &&
+          ball.y >= 0 && ball.y <= height
+        ).slice(0, 24).map(ball => ({
+          id: ball.id,
+          x: ball.x,
+          y: ball.y,
+          vx: ball.vx,
+          vy: ball.vy,
+          radius: ball.radius,
+          styleId: ball.styleId || selectedBallId,
+          boosted: ball.boostUntil > performance.now()
+        }));
+      }
+
+      function sendMatchSocketMessage(payload) {
+        if (matchSocket && matchSocket.readyState === WebSocket.OPEN) {
+          matchSocket.send(JSON.stringify(payload));
+          return true;
+        }
+        return false;
+      }
+
+      function sendOwnBallStates(states = currentOwnBallStates()) {
+        sendMatchSocketMessage({ type: "balls", balls: states });
+      }
+
+      function ballTrajectory(ball) {
+        return [
+          ball.vx.toFixed(3),
+          ball.vy.toFixed(3),
+          ball.radius,
+          ball.boostUntil > performance.now()
+        ].join(":");
+      }
+
+      function publishBallPathChanges(previousPaths) {
+        if (!onlineMatch) return;
+        const currentBalls = currentOwnBallStates();
+        if (
+          currentBalls.length !== previousPaths.size ||
+          currentBalls.some(ball => previousPaths.get(ball.id) !== ballTrajectory(ball))
+        ) {
+          sendOwnBallStates(currentBalls);
+        }
+      }
+
+      function sendPaddleSocketUpdate(time, paddleWidth) {
+        const changed = lastPaddleSocketX === null ||
+          Math.abs(lastPaddleSocketX - paddle.x) >= 0.5 ||
+          lastPaddleSocketWidth !== paddleWidth ||
+          lastPaddleSocketStyle !== selectedPaddleId;
+        const interval = changed ? 33 : 100;
+        if (time - lastPaddleSocketSentAt < interval) {
+          return;
+        }
+        if (sendMatchSocketMessage({
+          type: "paddle",
+          paddle: {
+            x: paddle.x,
+            width: paddleWidth,
+            styleId: selectedPaddleId
+          }
+        })) {
+          lastPaddleSocketSentAt = time;
+          lastPaddleSocketX = paddle.x;
+          lastPaddleSocketWidth = paddleWidth;
+          lastPaddleSocketStyle = selectedPaddleId;
+        }
+      }
+
+      function closeMatchSocket() {
+        window.clearTimeout(matchSocketReconnectTimer);
+        window.clearInterval(matchSocketHeartbeatTimer);
+        matchSocketReconnectTimer = 0;
+        matchSocketHeartbeatTimer = 0;
+        const socket = matchSocket;
+        matchSocket = null;
+        if (socket && socket.readyState < WebSocket.CLOSING) {
+          socket.intentionalClose = true;
+          socket.close(1000, "match ended");
+        }
+      }
+
+      function connectMatchSocket(match) {
+        if (onlineMatch !== match || match.leaving) return;
+        window.clearTimeout(matchSocketReconnectTimer);
+        matchSocketReconnectTimer = 0;
+        const scheme = window.location.protocol === "https:" ? "wss:" : "ws:";
+        const socket = new WebSocket(
+          `${scheme}//${window.location.host}/ws/matches/${encodeURIComponent(match.id)}`
+        );
+        socket.openedAt = performance.now();
+        matchSocket = socket;
+        socket.onopen = () => {
+          if (onlineMatch !== match || matchSocket !== socket) {
+            socket.close(1000, "match changed");
+            return;
+          }
+          matchSocketRetryDelay = 1000;
+          lastPaddleSocketSentAt = -Infinity;
+          lastPaddleSocketX = null;
+          sendPaddleSocketUpdate(performance.now(), effectivePaddleWidth());
+          sendOwnBallStates();
+          matchSocketHeartbeatTimer = window.setInterval(() => {
+            if (matchSocket !== socket) return;
+            socket.heartbeatSentAt = performance.now();
+            sendMatchSocketMessage({ type: "heartbeat" });
+          }, 10000);
+        };
+        socket.onmessage = event => {
+          let data;
+          try {
+            data = JSON.parse(event.data);
+          } catch (error) {
+            console.error("대전 WebSocket 응답 형식이 올바르지 않습니다.", error);
+            return;
+          }
+          if (!data || typeof data !== "object") return;
+          if (data.type === "welcome" && data.state) {
+            const receivedAt = performance.now();
+            updateServerClock(data.state.serverTimeMs, socket.openedAt || receivedAt, receivedAt);
+            lastMatchSocketSequence = Number.isSafeInteger(data.sequence)
+              ? data.sequence
+              : 0;
+            updateOpponentBalls(
+              data.state.balls,
+              data.state.opponentPaddle,
+              data.state.opponentStateAtMs
+            );
+            match.opponent = data.state.opponent;
+            match.opponentScore = data.state.opponentScore;
+            return;
+          }
+          if (
+            !Number.isSafeInteger(data.sequence) ||
+            data.sequence <= lastMatchSocketSequence
+          ) {
+            if (data.type === "heartbeat" && Number.isFinite(socket.heartbeatSentAt)) {
+              updateServerClock(
+                data.serverTimeMs,
+                socket.heartbeatSentAt,
+                performance.now()
+              );
+            }
+            return;
+          }
+          lastMatchSocketSequence = data.sequence;
+          if (data.type === "paddle") {
+            updateOpponentBalls(null, data.paddle, data.atMs);
+          } else if (data.type === "balls" && Array.isArray(data.balls)) {
+            updateOpponentBalls(data.balls, null, data.atMs, true);
+          }
+        };
+        socket.onclose = () => {
+          if (matchSocket === socket) matchSocket = null;
+          if (socket.intentionalClose || onlineMatch !== match || match.leaving) return;
+          window.clearInterval(matchSocketHeartbeatTimer);
+          matchSocketHeartbeatTimer = 0;
+          matchStatus.textContent = "실시간 연결을 다시 시도하고 있어요...";
+          matchSocketReconnectTimer = window.setTimeout(() => {
+            connectMatchSocket(match);
+          }, matchSocketRetryDelay);
+          matchSocketRetryDelay = Math.min(matchSocketRetryDelay * 2, 15000);
+        };
+      }
+
       function appendRemoteSample(samples, sample) {
         const latest = samples[samples.length - 1];
         if (latest && sample.time < latest.time) return;
@@ -1675,34 +1848,76 @@
         if (samples.length > 12) samples.shift();
       }
 
-      function updateOpponentBalls(snapshots, paddleSnapshot, stateAtMs) {
+      function projectRemoteBall(snapshot, sampleTime) {
+        const now = performance.now();
+        const estimatedServerTime = now + (serverClockOffsetMs || 0);
+        let remaining = Math.min(
+          Math.max(0, estimatedServerTime - sampleTime) / 16.67,
+          120
+        );
+        let x = snapshot.x;
+        let y = snapshot.y;
+        let vx = snapshot.vx;
+        let vy = snapshot.vy;
+        while (remaining > 0) {
+          const step = Math.min(1, remaining);
+          x += vx * step;
+          y += vy * step;
+          if (x - snapshot.radius <= 0) {
+            x = snapshot.radius;
+            vx = Math.abs(vx);
+          } else if (x + snapshot.radius >= width) {
+            x = width - snapshot.radius;
+            vx = -Math.abs(vx);
+          }
+          if (y - snapshot.radius <= 0) {
+            y = snapshot.radius;
+            vy = Math.abs(vy);
+          }
+          remaining -= step;
+        }
+        return { x, y, vx, vy };
+      }
+
+      function updateOpponentBalls(snapshots, paddleSnapshot, stateAtMs, hardReset = false) {
         const now = performance.now();
         const sampleTime = Number.isFinite(stateAtMs) && stateAtMs > 0
           ? stateAtMs
           : now + (serverClockOffsetMs || 0);
-        if (Array.isArray(snapshots)) {
+        if (
+          Array.isArray(snapshots) &&
+          sampleTime >= lastOpponentBallsAtMs
+        ) {
           const existing = new Map(opponentBalls.map(ball => [ball.id, ball]));
           opponentBalls = snapshots.map(snapshot => {
             const ball = existing.get(snapshot.id) || {
               id: snapshot.id,
               x: snapshot.x,
               y: snapshot.y,
-              samples: [],
               isOpponent: true,
               trail: [],
-              powerReadyAt: 0
+              powerReadyAt: 0,
+              correctionX: 0,
+              correctionY: 0,
+              correctionFrames: 0,
+              authoritativeTimeMs: 0
             };
-            appendRemoteSample(ball.samples, {
-              time: sampleTime,
-              x: snapshot.x,
-              y: snapshot.y,
-              vx: snapshot.vx,
-              vy: snapshot.vy,
-              radius: snapshot.radius
-            });
+            const projected = projectRemoteBall(snapshot, sampleTime);
+            if (hardReset || !ball.authoritativeTimeMs) {
+              ball.x = projected.x;
+              ball.y = projected.y;
+              ball.correctionX = 0;
+              ball.correctionY = 0;
+              ball.correctionFrames = 0;
+            } else {
+              ball.correctionX = ball.x - projected.x;
+              ball.correctionY = ball.y - projected.y;
+              ball.correctionFrames = 8;
+            }
+            ball.authoritativeTimeMs = sampleTime;
             Object.assign(ball, {
-              vx: snapshot.vx,
-              vy: snapshot.vy,
+              vx: projected.vx,
+              vy: projected.vy,
               radius: snapshot.radius,
               styleId: snapshot.styleId,
               boostUntil: snapshot.boosted ? now + 350 : 0,
@@ -1710,6 +1925,7 @@
             });
             return ball;
           });
+          lastOpponentBallsAtMs = sampleTime;
         }
         if (
           paddleSnapshot &&
@@ -1772,15 +1988,27 @@
         };
       }
 
-      function updateOpponentBallPositions(time) {
-        const targetTime = time - REMOTE_RENDER_DELAY_MS;
+      function updateOpponentBallPositions(frameScale) {
         for (const ball of opponentBalls) {
-          const sample = interpolateRemoteSamples(ball.samples, targetTime);
-          if (sample) {
-            ball.x = sample.x;
-            ball.y = sample.y;
-            ball.vx = sample.vx;
-            ball.vy = sample.vy;
+          ball.x += ball.vx * frameScale;
+          ball.y += ball.vy * frameScale;
+          if (ball.x - ball.radius <= 0) {
+            ball.x = ball.radius;
+            ball.vx = Math.abs(ball.vx);
+          } else if (ball.x + ball.radius >= width) {
+            ball.x = width - ball.radius;
+            ball.vx = -Math.abs(ball.vx);
+          }
+          if (ball.y - ball.radius <= 0) {
+            ball.y = ball.radius;
+            ball.vy = Math.abs(ball.vy);
+          }
+          if (ball.correctionFrames > 0) {
+            ball.x -= ball.correctionX / ball.correctionFrames;
+            ball.y -= ball.correctionY / ball.correctionFrames;
+            ball.correctionX *= (ball.correctionFrames - 1) / ball.correctionFrames;
+            ball.correctionY *= (ball.correctionFrames - 1) / ball.correctionFrames;
+            ball.correctionFrames -= 1;
           }
         }
       }
@@ -1997,6 +2225,7 @@
           trail: []
         }];
         opponentBalls = [];
+        lastOpponentBallsAtMs = 0;
         opponentPaddle = null;
         splitHitsRemaining = 0;
         splitCharge = 0;
@@ -2051,7 +2280,6 @@
         const remoteTime = serverClockOffsetMs === null
           ? time
           : time + serverClockOffsetMs;
-        updateOpponentBallPositions(remoteTime);
         updateOpponentPaddlePosition(remoteTime);
         ctx.clearRect(0, 0, width, height);
         const backgroundStyle = currentBackgroundStyle();
@@ -2711,6 +2939,10 @@
       function update(delta) {
         const time = performance.now();
         const frameScale = Math.min(delta / 16.67, 2);
+        const previousBallPaths = new Map(
+          balls.filter(ball => !ball.isOpponent)
+            .map(ball => [ball.id, ballTrajectory(ball)])
+        );
         if (pointerActive) {
           const dragDelta = paddle.targetX - paddle.x;
           const maxDragStep = 7 * frameScale;
@@ -2721,6 +2953,8 @@
         }
         const paddleWidth = effectivePaddleWidth(time);
         paddle.x = Math.max(0, Math.min(width - paddleWidth, paddle.x));
+        if (onlineMatch) sendPaddleSocketUpdate(time, paddleWidth);
+        updateOpponentBallPositions(frameScale);
 
         const ballFrameScale = time < slowUntil ? frameScale * 0.65 : frameScale;
         const newBalls = [];
@@ -2954,6 +3188,7 @@
               ball.vy = -Math.abs(ball.vy);
               status.textContent = "보호막이 공을 구했습니다.";
             } else {
+              if (onlineMatch) sendOwnBallStates([]);
               finish();
               return;
             }
@@ -2970,6 +3205,7 @@
           balls = [balls[0]];
           balls[0].trail = [];
         }
+        publishBallPathChanges(previousBallPaths);
       }
 
       function frame(time) {
