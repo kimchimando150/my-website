@@ -613,13 +613,13 @@
       ];
       const onlineAbilities = [
         { id: "classic", name: "구명 보호막", description: "놓친 공 하나를 막습니다.", target: "self", cooldownMs: 28000 },
-        { id: "diamond", name: "다이아 가속", description: "내 공을 4초 동안 빠르게 합니다.", target: "self", cooldownMs: 26000 },
+        { id: "diamond", name: "다이아 가속", description: "상대 공 하나를 4초 동안 빠르게 합니다.", target: "opponent", cooldownMs: 34000 },
         { id: "star", name: "별빛 확장", description: "내 패들을 5초 동안 넓힙니다.", target: "self", cooldownMs: 25000 },
         { id: "ring", name: "시간 감속", description: "내 공의 속도를 2.8초 동안 낮춥니다.", target: "self", cooldownMs: 28000 },
         { id: "rainbow", name: "무지개 분열", description: "상대에게 공 하나를 추가합니다.", target: "opponent", cooldownMs: 34000 },
         { id: "blackhole", name: "중력 우물", description: "상대 공을 아래로 끌어당깁니다.", target: "opponent", cooldownMs: 32000 },
         { id: "galaxy", name: "은하 보너스", description: "다음 3회 점수를 두 배로 얻습니다.", target: "self", cooldownMs: 35000 },
-        { id: "comet", name: "혜성 돌진", description: "상대 공을 3초 동안 빠르게 합니다.", target: "opponent", cooldownMs: 32000 },
+        { id: "comet", name: "혜성 돌진", description: "상대의 모든 공을 3초 동안 빠르게 합니다.", target: "opponent", cooldownMs: 32000 },
         { id: "sun", name: "태양 질주", description: "내 패들의 폭과 이동 속도를 잠시 높입니다.", target: "self", cooldownMs: 31000 },
         { id: "crystal", name: "수정 조준", description: "다음 6초 동안 공의 반사 조절이 정밀해집니다.", target: "self", cooldownMs: 26000 },
         { id: "neon", name: "네온 장벽", description: "다음 상대 방해 능력 하나를 막습니다.", target: "self", cooldownMs: 40000 },
@@ -1106,13 +1106,16 @@
             shieldCharges += 1;
             break;
           case "diamond":
-            for (const ball of activeBalls.slice(0, 1)) {
-              if (!ball.boostUntil) {
-                ball.vx *= BOOST_MULTIPLIER;
-                ball.vy *= BOOST_MULTIPLIER;
+            if (activeBalls.length > 0) {
+              const targetBall = activeBalls[
+                Math.floor(Math.random() * activeBalls.length)
+              ];
+              if (!targetBall.boostUntil) {
+                targetBall.vx *= BOOST_MULTIPLIER;
+                targetBall.vy *= BOOST_MULTIPLIER;
               }
-              ball.boostUntil = time + BOOST_DURATION;
-              ball.trail = [];
+              targetBall.boostUntil = time + BOOST_DURATION;
+              targetBall.trail = [];
             }
             break;
           case "star":
@@ -1240,10 +1243,14 @@
             orbitDirection = -1;
             break;
           case "jade":
-            points += 300;
-            syncAccountPoints(300);
-            persistProgress();
-            updatePointsDisplay();
+            if (onlineMatch) {
+              onlineMatch.earnedPoints = (onlineMatch.earnedPoints || 0) + 300;
+            } else {
+              points += 300;
+              syncAccountPoints(300);
+              persistProgress();
+              updatePointsDisplay();
+            }
             break;
           case "ruby":
             paddleShrinkUntil = time + 4000;
@@ -1283,12 +1290,7 @@
             return false;
           }
         } else {
-          applyAbilityEffect(
-            ability,
-            time,
-            ability.id === "diamond" ? [ball] : activeBalls,
-            newBalls
-          );
+          applyAbilityEffect(ability, time, activeBalls, newBalls);
         }
         abilityCooldownUntil = time + ability.cooldownMs;
         armedAbilityBallId = null;
@@ -1419,7 +1421,7 @@
           ownedIds: ownedBallIds,
           selectedId: selectedBallId,
           title: "공 상점",
-          description: "공의 모양과 색상을 미리 볼 수 있어요. 온라인 능력은 대전 중 버튼으로 선택합니다."
+          description: "공마다 다른 온라인 능력과 효과, 쿨타임을 확인할 수 있어요."
         };
       }
 
@@ -1765,7 +1767,7 @@
         }
       }
 
-      function enterOnlineMatch(matchId, accountPoints, gameStartAtMs) {
+      function enterOnlineMatch(matchId, accountPoints, gameStartAtMs, matchEarnedPoints = 0) {
         window.clearInterval(matchmakingTimer);
         matchmakingTimer = 0;
         window.clearTimeout(matchPollingTimer);
@@ -1775,7 +1777,14 @@
         if (Number.isSafeInteger(accountPoints) && accountPoints >= 0) {
           applyAccountPoints({ points: accountPoints });
         }
-        onlineMatch = { id: matchId, opponent: "상대 플레이어", opponentScore: 0 };
+        onlineMatch = {
+          id: matchId,
+          opponent: "상대 플레이어",
+          opponentScore: 0,
+          earnedPoints: Number.isSafeInteger(matchEarnedPoints)
+            ? Math.max(0, matchEarnedPoints)
+            : 0
+        };
         armedAbilityBallId = null;
         abilityCooldownUntil = 0;
         opponentBallStyleId = "classic";
@@ -1785,7 +1794,7 @@
         lastMatchSocketSequence = 0;
         matchSocketRetryDelay = 1000;
         matchStatus.hidden = false;
-        matchStatus.textContent = "상대를 기다리는 중...";
+        matchStatus.textContent = "상대를 기다리는 중 · 참가비 800포인트 차감";
         updateAccountUi();
         start(false, gameStartAtMs);
         connectMatchSocket(onlineMatch);
@@ -1804,7 +1813,12 @@
           });
           updateServerClock(result.serverTimeMs, requestStartedAt, performance.now());
           if (result.state === "matched") {
-            enterOnlineMatch(result.matchId, result.points, result.gameStartAtMs);
+            enterOnlineMatch(
+              result.matchId,
+              result.points,
+              result.gameStartAtMs,
+              result.matchEarnedPoints
+            );
             return;
           }
           onlineCancelButton.hidden = false;
@@ -1822,7 +1836,12 @@
           const result = await onlineApi("/api/matchmaking");
           updateServerClock(result.serverTimeMs, requestStartedAt, performance.now());
           if (result.state === "matched") {
-            enterOnlineMatch(result.matchId, result.points, result.gameStartAtMs);
+            enterOnlineMatch(
+              result.matchId,
+              result.points,
+              result.gameStartAtMs,
+              result.matchEarnedPoints
+            );
           } else if (result.state === "expired") {
             onlineStatus.textContent = "5분 동안 상대를 찾지 못해 대전 찾기가 종료됐어요. 참가비는 차감되지 않았어요.";
             window.clearInterval(matchmakingTimer);
@@ -1867,6 +1886,21 @@
         window.clearTimeout(matchPollingTimer);
         matchPollingTimer = 0;
         try {
+          await onlineApi(`/api/matches/${encodeURIComponent(match.id)}/state`, {
+            method: "POST",
+            body: JSON.stringify({
+              score,
+              finished: false,
+              leaving: true,
+              earnedPoints: match.earnedPoints || 0,
+              balls: [],
+              paddle: {
+                x: paddle.x,
+                width: effectivePaddleWidth(),
+                styleId: selectedPaddleId
+              }
+            })
+          });
           await onlineApi(`/api/matches/${encodeURIComponent(match.id)}`, {
             method: "DELETE"
           });
@@ -1905,6 +1939,7 @@
             body: JSON.stringify({
               score,
               finished: playerFinished,
+              earnedPoints: match.earnedPoints || 0,
               balls: ownBalls,
               paddle: {
                 x: paddle.x,
@@ -1924,12 +1959,15 @@
           );
           match.opponent = result.opponent;
           match.opponentScore = result.opponentScore;
+          if (Number.isSafeInteger(result.matchEarnedPoints)) {
+            match.earnedPoints = Math.max(match.earnedPoints || 0, result.matchEarnedPoints);
+          }
           matchStatus.textContent = result.state === "completed"
             ? result.winner === "draw"
-              ? `무승부 · ${formatSurvivalTime(result.survivalTime)} : ${formatSurvivalTime(result.opponentSurvivalTime)}`
+              ? `무승부 · 각자 경기 획득 ${result.matchEarnedPoints}포인트를 돌려받았어요.`
               : result.winner === "you"
-                ? `승리! 생존 ${formatSurvivalTime(result.survivalTime)} : ${formatSurvivalTime(result.opponentSurvivalTime)}`
-                : `패배 · 생존 ${formatSurvivalTime(result.survivalTime)} : ${formatSurvivalTime(result.opponentSurvivalTime)}`
+                ? `승리! 내 ${result.matchEarnedPoints} + 상대 ${result.opponentMatchEarnedPoints} = ${result.payoutPoints}포인트 획득`
+                : `패배 · 경기 획득 ${result.matchEarnedPoints}포인트를 상대가 가져갔어요.`
             : `${result.opponent} · 받은 횟수 ${result.opponentScore} · 생존 ${formatSurvivalTime(result.opponentSurvivalTime)} · ${result.opponentOnline ? "접속 중" : "연결 대기 중"}`;
           if (result.state === "completed") {
             closeMatchSocket();
@@ -1951,9 +1989,15 @@
             homeButton.hidden = false;
             title.textContent = result.winner === "you" ? "대전 승리" :
               result.winner === "draw" ? "대전 무승부" : "대전 패배";
+            const payoutMessage = result.winner === "you"
+              ? `내 경기 획득 ${result.matchEarnedPoints} + 상대 경기 획득 ${result.opponentMatchEarnedPoints} = ${result.payoutPoints}포인트를 받았어요.`
+              : result.winner === "draw"
+                ? `무승부로 내 경기 획득 ${result.matchEarnedPoints}포인트를 돌려받았어요.`
+                : `경기 획득 ${result.matchEarnedPoints}포인트를 상대가 가져갔어요.`;
             message.textContent =
               `내 생존 ${formatSurvivalTime(result.survivalTime)} · ` +
-              `${result.opponent} 생존 ${formatSurvivalTime(result.opponentSurvivalTime)}로 대전이 끝났어요.`;
+              `${result.opponent} 생존 ${formatSurvivalTime(result.opponentSurvivalTime)}로 대전이 끝났어요. ` +
+              payoutMessage;
             gameAgainButton.hidden = true;
             continueAction.hidden = true;
             overlay.hidden = false;
@@ -2450,7 +2494,10 @@
           details.append(name, price);
           if (category === "balls") {
             const powerDescription = document.createElement("p");
-            powerDescription.textContent = "온라인 대전 능력은 화면 아래 버튼으로 선택해 사용할 수 있어요.";
+            const ability = abilityForBall(style.id);
+            const target = ability.target === "opponent" ? "상대 방해" : "내 강화";
+            powerDescription.textContent =
+              `${ability.name} · ${target} · ${ability.description} · 쿨타임 ${(ability.cooldownMs / 1000).toFixed(0)}초`;
             details.append(powerDescription);
           }
 
@@ -2732,7 +2779,8 @@
         ctx.fillStyle = "#ffd166";
         ctx.fillText(`웨이브 ${currentWave}`, width - 122, 27);
         ctx.fillStyle = "#ffd166";
-        ctx.fillText(`포인트 ${points}`, 16, 48);
+        const displayedPoints = points + (onlineMatch ? onlineMatch.earnedPoints || 0 : 0);
+        ctx.fillText(`포인트 ${displayedPoints}`, 16, 48);
         if (splitHitsRemaining > 0) {
           ctx.fillStyle = "#d7a8ff";
           ctx.fillText(`합체까지 ${splitHitsRemaining} (${mergeHitCharge}/2)`, 158, 27);
@@ -3536,14 +3584,18 @@
               notices.push("보너스 +500");
             }
             if (doublePointsActive) earnedPoints *= 2;
-            points += earnedPoints;
-            syncAccountPoints(earnedPoints);
+            if (onlineMatch) {
+              onlineMatch.earnedPoints = (onlineMatch.earnedPoints || 0) + earnedPoints;
+            } else {
+              points += earnedPoints;
+              syncAccountPoints(earnedPoints);
+            }
             if (activateDoublePoints) doublePointsRemaining = 3;
             if (activateComboPoints) comboPointsRemaining = 5;
             persistProgress();
             updatePointsDisplay();
             status.textContent = persistenceWarning ||
-              `받은 횟수 ${score} · 포인트 +${earnedPoints}${onlineMatch ? ` · 대전 ${onlineMatch.opponent} ${onlineMatch.opponentScore}회` : ""}${notices.length ? ` · ${notices.join(", ")}` : ""}${splitHitsRemaining ? ` · 합체까지 ${splitHitsRemaining}회 (${mergeHitCharge}/2)` : ""}`;
+              `받은 횟수 ${score} · 포인트 +${earnedPoints}${onlineMatch ? ` · 경기 획득 ${onlineMatch.earnedPoints}포인트` : ""}${onlineMatch ? ` · 대전 ${onlineMatch.opponent} ${onlineMatch.opponentScore}회` : ""}${notices.length ? ` · ${notices.join(", ")}` : ""}${splitHitsRemaining ? ` · 합체까지 ${splitHitsRemaining}회 (${mergeHitCharge}/2)` : ""}`;
           }
 
           if (time >= ballsFrozenUntil && ball.y - ball.radius > height) {
