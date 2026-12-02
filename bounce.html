@@ -643,7 +643,7 @@
         { id: "eclipse", name: "일식 암전", description: "상대 화면을 2초 동안 가립니다.", target: "opponent", cooldownMs: 40000 },
         { id: "sunflare", name: "태양풍 교란", description: "상대의 다음 패들 반사 방향을 흔듭니다.", target: "opponent", cooldownMs: 36000 },
         { id: "stardust", name: "별가루 흔들림", description: "상대 패들 조작을 잠시 흔듭니다.", target: "opponent", cooldownMs: 35000 },
-        { id: "crimson-gear", name: "크림슨 펄스", description: "상대 공의 방향을 반복해서 바꿉니다.", target: "opponent", cooldownMs: 40000 }
+        { id: "crimson-gear", name: "크림슨 펄스", description: "상대 공이 벽에 부딪힐 때마다 방향을 조금 바꿉니다.", target: "opponent", cooldownMs: 40000 }
       ];
       const abilityByBallId = Object.fromEntries(
         onlineAbilities.map(ability => [ability.id, ability])
@@ -735,6 +735,8 @@
       const MAX_WAVE_SPEED_MULTIPLIER = 1.6;
       const BOOST_MULTIPLIER = 1.35;
       const BOOST_DURATION = 4000;
+      const WALL_BOUNCE_SPEED_STEP = 1.035;
+      const MAX_WALL_BOUNCE_SPEED_MULTIPLIER = 1.5;
       const FLASH_DURATION = 1500;
       const SLOW_DURATION = 2800;
       const WIDE_PADDLE_DURATION = 5000;
@@ -794,7 +796,6 @@
       let eclipseUntil = 0;
       let randomBouncePending = false;
       let pulseBallsUntil = 0;
-      let nextBallPulseAt = 0;
       let orbitDirection = 1;
       let audioContext = null;
       let bgmMasterGain = null;
@@ -1050,6 +1051,84 @@
         return abilityByBallId[ballId] || onlineAbilities[0];
       }
 
+      function isDeveloperAccount() {
+        return ["kimchimando150", "kimchimabdo150"].includes(
+          onlineUser?.toLowerCase()
+        );
+      }
+
+      function ownedShopIds(items, ownedIds) {
+        return isDeveloperAccount() ? items.map(item => item.id) : ownedIds;
+      }
+
+      function expireBallBoost(ball, time) {
+        if (ball.boostUntil && time >= ball.boostUntil) {
+          ball.vx /= BOOST_MULTIPLIER;
+          ball.vy /= BOOST_MULTIPLIER;
+          ball.boostUntil = 0;
+          ball.trail = [];
+        }
+      }
+
+      function applyBallBoost(ball, time, duration) {
+        expireBallBoost(ball, time);
+        if (!ball.boostUntil) {
+          ball.vx *= BOOST_MULTIPLIER;
+          ball.vy *= BOOST_MULTIPLIER;
+        }
+        ball.boostUntil = Math.max(ball.boostUntil || 0, time + duration);
+        ball.trail = [];
+      }
+
+      function increaseWallBounceSpeed(ball) {
+        const currentMultiplier = Number.isFinite(ball.wallSpeedMultiplier)
+          ? ball.wallSpeedMultiplier
+          : 1;
+        if (currentMultiplier >= MAX_WALL_BOUNCE_SPEED_MULTIPLIER) return;
+        const step = Math.min(
+          WALL_BOUNCE_SPEED_STEP,
+          MAX_WALL_BOUNCE_SPEED_MULTIPLIER / currentMultiplier
+        );
+        ball.vx *= step;
+        ball.vy *= step;
+        ball.wallSpeedMultiplier = currentMultiplier * step;
+      }
+
+      function resetWallBounceSpeed(ball) {
+        const multiplier = Number.isFinite(ball.wallSpeedMultiplier)
+          ? ball.wallSpeedMultiplier
+          : 1;
+        if (multiplier > 1) {
+          ball.vx /= multiplier;
+          ball.vy /= multiplier;
+        }
+        ball.wallSpeedMultiplier = 1;
+      }
+
+      function redirectBallAtWall(ball, horizontalWall) {
+        const speed = Math.hypot(ball.vx, ball.vy);
+        if (speed === 0) return;
+        const angle = Math.atan2(ball.vy, ball.vx) +
+          (Math.random() - 0.5) * 0.28;
+        const redirectedVx = Math.cos(angle) * speed;
+        const redirectedVy = Math.sin(angle) * speed;
+        if (horizontalWall) {
+          ball.vx = redirectedVx;
+          ball.vy = Math.sign(ball.vy || 1) * Math.abs(redirectedVy);
+        } else {
+          ball.vx = Math.sign(ball.vx || 1) * Math.abs(redirectedVx);
+          ball.vy = redirectedVy;
+        }
+        ball.trail = [];
+      }
+
+      function handleWallBounce(ball, time, horizontalWall) {
+        increaseWallBounceSpeed(ball);
+        if (time < pulseBallsUntil) {
+          redirectBallAtWall(ball, horizontalWall);
+        }
+      }
+
       function updateAbilityControls(time = performance.now(), force = false) {
         if (!force && time - lastAbilityUiUpdateAt < 100) return;
         lastAbilityUiUpdateAt = time;
@@ -1071,7 +1150,7 @@
           : remaining > 0
             ? `${(remaining / 1000).toFixed(1)}초`
             : connected ? "준비" : "연결 대기";
-        ownAbilityButton.disabled = armed || remaining > 0 || !onlineMatch || !connected;
+        ownAbilityButton.disabled = remaining > 0 || !onlineMatch || (!connected && !armed);
 
         const opponentAbility = abilityForBall(opponentBallStyleId);
         opponentAbilityButton.style.setProperty(
@@ -1088,15 +1167,12 @@
       }
 
       function selectOnlineAbility() {
-        if (
-          !onlineMatch ||
-          abilityCooldownUntil > performance.now() ||
-          !matchSocket ||
-          matchSocket.readyState !== WebSocket.OPEN
-        ) {
-          return;
+        if (!onlineMatch || abilityCooldownUntil > performance.now()) return;
+        if (armedAbilityBallId === selectedBallId) {
+          armedAbilityBallId = null;
+        } else if (matchSocket && matchSocket.readyState === WebSocket.OPEN) {
+          armedAbilityBallId = selectedBallId;
         }
-        armedAbilityBallId = selectedBallId;
         updateAbilityControls(performance.now(), true);
       }
 
@@ -1110,12 +1186,7 @@
               const targetBall = activeBalls[
                 Math.floor(Math.random() * activeBalls.length)
               ];
-              if (!targetBall.boostUntil) {
-                targetBall.vx *= BOOST_MULTIPLIER;
-                targetBall.vy *= BOOST_MULTIPLIER;
-              }
-              targetBall.boostUntil = time + BOOST_DURATION;
-              targetBall.trail = [];
+              applyBallBoost(targetBall, time, BOOST_DURATION);
             }
             break;
           case "star":
@@ -1164,12 +1235,7 @@
             break;
           case "comet":
             for (const ball of activeBalls) {
-              if (!ball.boostUntil) {
-                ball.vx *= BOOST_MULTIPLIER;
-                ball.vy *= BOOST_MULTIPLIER;
-              }
-              ball.boostUntil = time + 3000;
-              ball.trail = [];
+              applyBallBoost(ball, time, 3000);
             }
             break;
           case "sun":
@@ -1273,13 +1339,17 @@
             break;
           case "crimson-gear":
             pulseBallsUntil = time + 4500;
-            nextBallPulseAt = time + 900;
             break;
         }
       }
 
       function activateOnlineAbility(ball, time, notices, newBalls, activeBalls) {
         if (!onlineMatch || !armedAbilityBallId) return false;
+        if (armedAbilityBallId !== selectedBallId) {
+          armedAbilityBallId = null;
+          updateAbilityControls(time, true);
+          return false;
+        }
         const ability = abilityForBall(armedAbilityBallId);
         if (!ability) {
           armedAbilityBallId = null;
@@ -1392,7 +1462,7 @@
         if (category === "paddles") {
           return {
             items: paddleStyles,
-            ownedIds: ownedPaddleIds,
+            ownedIds: ownedShopIds(paddleStyles, ownedPaddleIds),
             selectedId: selectedPaddleId,
             title: "패들 상점",
             description: "구매한 패들의 디자인과 색상이 게임에 적용됩니다."
@@ -1401,7 +1471,7 @@
         if (category === "backgrounds") {
           return {
             items: backgroundStyles,
-            ownedIds: ownedBackgroundIds,
+            ownedIds: ownedShopIds(backgroundStyles, ownedBackgroundIds),
             selectedId: selectedBackgroundId,
             title: "배경 상점",
             description: "구매한 배경 테마는 게임에 적용됩니다."
@@ -1410,7 +1480,7 @@
         if (category === "ability-buttons") {
           return {
             items: abilityButtonStyles,
-            ownedIds: ownedAbilityButtonIds,
+            ownedIds: ownedShopIds(abilityButtonStyles, ownedAbilityButtonIds),
             selectedId: selectedAbilityButtonId,
             title: "능력 버튼 상점",
             description: "능력 버튼은 플레이어마다 하나이며, 네 가지 상품은 버튼 색상 테마입니다."
@@ -1418,7 +1488,7 @@
         }
         return {
           items: ballStyles,
-          ownedIds: ownedBallIds,
+          ownedIds: ownedShopIds(ballStyles, ownedBallIds),
           selectedId: selectedBallId,
           title: "공 상점",
           description: "공마다 다른 온라인 능력과 효과, 쿨타임을 확인할 수 있어요."
@@ -1429,7 +1499,12 @@
         if (category === "paddles") selectedPaddleId = id;
         else if (category === "backgrounds") selectedBackgroundId = id;
         else if (category === "ability-buttons") selectedAbilityButtonId = id;
-        else selectedBallId = id;
+        else {
+          selectedBallId = id;
+          if (armedAbilityBallId && armedAbilityBallId !== id) {
+            armedAbilityBallId = null;
+          }
+        }
       }
 
       function addOwnedShopItem(category, id) {
@@ -1756,7 +1831,19 @@
         try {
           await flushAccountPoints();
           await onlineApi("/api/logout", { method: "POST", body: "{}" });
+          const wasDeveloperAccount = isDeveloperAccount();
           onlineUser = null;
+          if (wasDeveloperAccount) {
+            if (!ownedBallIds.includes(selectedBallId)) selectedBallId = "classic";
+            if (!ownedPaddleIds.includes(selectedPaddleId)) selectedPaddleId = "default";
+            if (!ownedBackgroundIds.includes(selectedBackgroundId)) {
+              selectedBackgroundId = "default";
+            }
+            if (!ownedAbilityButtonIds.includes(selectedAbilityButtonId)) {
+              selectedAbilityButtonId = "";
+            }
+            persistProgress();
+          }
           accountMessage.textContent = "로그아웃했습니다.";
           onlineStatus.textContent = "";
           friendMessage.textContent = "";
@@ -2639,6 +2726,7 @@
           vx: initialVelocityX,
           vy: initialVelocityY,
           boostUntil: 0,
+          wallSpeedMultiplier: 1,
           trail: []
         }];
         opponentBalls = [];
@@ -2674,7 +2762,7 @@
         eclipseUntil = 0;
         randomBouncePending = false;
         pulseBallsUntil = 0;
-        nextBallPulseAt = 0;
+        armedAbilityBallId = null;
         status.textContent = `받은 횟수: ${score} · 웨이브 ${currentWave}`;
       }
 
@@ -3418,12 +3506,7 @@
           ball.radius = time < shrinkBallsUntil
             ? ball.baseRadius * 0.58
             : ball.baseRadius;
-          if (ball.boostUntil && time >= ball.boostUntil) {
-            ball.vx /= BOOST_MULTIPLIER;
-            ball.vy /= BOOST_MULTIPLIER;
-            ball.boostUntil = 0;
-            ball.trail = [];
-          }
+          expireBallBoost(ball, time);
           if (time >= ballsFrozenUntil && time < gravityUntil) {
             ball.vy += 0.025 * frameScale;
           }
@@ -3432,10 +3515,6 @@
             const velocityX = ball.vx;
             ball.vx = velocityX * Math.cos(angle) - ball.vy * Math.sin(angle);
             ball.vy = velocityX * Math.sin(angle) + ball.vy * Math.cos(angle);
-          }
-          if (time >= ballsFrozenUntil && time < pulseBallsUntil && time >= nextBallPulseAt) {
-            ball.vx = -ball.vx;
-            ball.trail = [];
           }
           if (ball.boostUntil) ball.trail.push({ x: ball.x, y: ball.y, time });
 
@@ -3446,14 +3525,17 @@
           if (ball.x - ball.radius <= 0) {
             ball.x = ball.radius;
             ball.vx = Math.abs(ball.vx);
+            handleWallBounce(ball, time, false);
           } else if (ball.x + ball.radius >= width) {
             ball.x = width - ball.radius;
             ball.vx = -Math.abs(ball.vx);
+            handleWallBounce(ball, time, false);
           }
 
           if (ball.y - ball.radius <= 0) {
             ball.y = ball.radius;
             ball.vy = Math.abs(ball.vy);
+            handleWallBounce(ball, time, true);
           }
 
           const ballBottom = ball.y + ball.radius;
@@ -3469,6 +3551,7 @@
             previousBottom <= paddle.y && ballBottom >= paddle.y;
           if (crossedPaddle && hitOpponentPaddle) {
             ball.y = paddle.y - ball.radius;
+            resetWallBounceSpeed(ball);
             ball.vy = -Math.abs(ball.vy);
             const hitOffset = (ball.x - (opponentPaddle.x + opponentPaddle.width / 2)) /
               (opponentPaddle.width / 2);
@@ -3476,6 +3559,7 @@
           }
           if (crossedPaddle && hitOwnPaddle) {
             ball.y = paddle.y - ball.radius;
+            resetWallBounceSpeed(ball);
             const notices = [];
             const factor = ball.boostUntil ? BOOST_MULTIPLIER : 1;
             ball.vy = -Math.min(Math.abs(ball.vy) + 0.08 * factor, 6 * factor);
@@ -3536,10 +3620,7 @@
             if (!effectBalls.some(activeBall => activeBall.boostUntil > time) &&
                 Math.random() < effectChance(BOOST_CHANCE)) {
               for (const activeBall of effectBalls) {
-                activeBall.vx *= BOOST_MULTIPLIER;
-                activeBall.vy *= BOOST_MULTIPLIER;
-                activeBall.boostUntil = time + BOOST_DURATION;
-                activeBall.trail = [];
+                applyBallBoost(activeBall, time, BOOST_DURATION);
               }
               notices.push("전체 부스트");
             }
@@ -3615,9 +3696,6 @@
         for (const newBall of newBalls) {
           if (newBall.isOpponent) opponentBalls.push(newBall);
           else balls.push(newBall);
-        }
-        if (time < pulseBallsUntil && time >= nextBallPulseAt) {
-          nextBallPulseAt = time + 900;
         }
         resolveBallCollisions([...balls, ...opponentBalls]);
         if (splitHitsRemaining === 0 && balls.length > 1) {
