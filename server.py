@@ -32,6 +32,8 @@ SESSION_SECONDS = 30 * 24 * 60 * 60
 PASSWORD_ITERATIONS = 310_000
 MATCHMAKING_TIMEOUT_SECONDS = 5 * 60
 MATCH_START_DELAY_MS = 5000
+MATCH_ENTRY_FEE = 800
+MATCH_MAX_POINTS_PER_CATCH = 2500
 USERNAME_PATTERN = re.compile(r"^[A-Za-z0-9_]{3,16}$")
 MAX_BODY_SIZE = 16_384
 MAX_WEBSOCKET_MESSAGE_SIZE = 16_384
@@ -43,9 +45,9 @@ BALL_STYLE_IDS = frozenset({
     "stardust", "crimson-gear",
 })
 OPPONENT_ABILITY_IDS = frozenset({
-    "rainbow", "blackhole", "comet", "ice", "lightning", "chrono", "moon",
-    "hex", "flame", "gear", "pixel", "prism", "vortex", "ruby", "coral",
-    "eclipse", "sunflare", "stardust", "crimson-gear",
+    "diamond", "rainbow", "blackhole", "comet", "ice", "lightning", "chrono",
+    "moon", "hex", "flame", "gear", "pixel", "prism", "vortex", "ruby",
+    "coral", "eclipse", "sunflare", "stardust", "crimson-gear",
 })
 ABILITY_BUTTON_STYLE_IDS = frozenset({"", "azure", "coral", "gold", "mint"})
 RATE_LIMITS = {}
@@ -190,6 +192,8 @@ def initialize_postgres_database():
             started_at_ms BIGINT NOT NULL DEFAULT 0,
             player1_finished_at_ms BIGINT,
             player2_finished_at_ms BIGINT,
+            player1_earned_points BIGINT NOT NULL DEFAULT 0,
+            player2_earned_points BIGINT NOT NULL DEFAULT 0,
             status TEXT NOT NULL,
             created_at BIGINT NOT NULL,
             completed_at BIGINT,
@@ -214,6 +218,8 @@ def initialize_postgres_database():
             "started_at_ms": "BIGINT NOT NULL DEFAULT 0",
             "player1_finished_at_ms": "BIGINT",
             "player2_finished_at_ms": "BIGINT",
+            "player1_earned_points": "BIGINT NOT NULL DEFAULT 0",
+            "player2_earned_points": "BIGINT NOT NULL DEFAULT 0",
             "reward_awarded": "INTEGER NOT NULL DEFAULT 0",
         }
         for column, definition in match_migrations.items():
@@ -317,6 +323,8 @@ def initialize_database():
                 started_at_ms INTEGER NOT NULL DEFAULT 0,
                 player1_finished_at_ms INTEGER,
                 player2_finished_at_ms INTEGER,
+                player1_earned_points INTEGER NOT NULL DEFAULT 0,
+                player2_earned_points INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL,
                 created_at INTEGER NOT NULL,
                 completed_at INTEGER,
@@ -343,6 +351,8 @@ def initialize_database():
             "started_at_ms": "INTEGER NOT NULL DEFAULT 0",
             "player1_finished_at_ms": "INTEGER",
             "player2_finished_at_ms": "INTEGER",
+            "player1_earned_points": "INTEGER NOT NULL DEFAULT 0",
+            "player2_earned_points": "INTEGER NOT NULL DEFAULT 0",
         }
         for column, definition in migrations.items():
             if column not in columns:
@@ -1428,6 +1438,9 @@ class BounceHandler(BaseHTTPRequestHandler):
                 current = connection.execute(
                     "SELECT points FROM users WHERE id = ?", (user["id"],)
                 ).fetchone()
+                active_payload = self.match_payload(
+                    connection, active["id"], user["id"], now_ms
+                )
                 self.send_json(
                     200,
                     {
@@ -1437,11 +1450,15 @@ class BounceHandler(BaseHTTPRequestHandler):
                         "gameStartAtMs": active["started_at_ms"] + MATCH_START_DELAY_MS,
                         "serverTimeMs": now_ms,
                         "points": current["points"],
+                        "matchEarnedPoints": active_payload["matchEarnedPoints"],
                     },
                 )
                 return
-            if user["points"] < 300:
-                self.send_error_json(400, "온라인 대전에는 300 포인트가 필요합니다.")
+            if user["points"] < MATCH_ENTRY_FEE:
+                self.send_error_json(
+                    400,
+                    "온라인 대전에는 참가비 800포인트가 필요합니다."
+                )
                 return
             connection.execute(
                 "DELETE FROM matchmaking_queue WHERE queued_at <= ?",
@@ -1452,11 +1469,11 @@ class BounceHandler(BaseHTTPRequestHandler):
                 SELECT queue.user_id, users.username
                 FROM matchmaking_queue AS queue
                 JOIN users ON users.id = queue.user_id
-                WHERE queue.user_id != ? AND users.points >= 300
+                WHERE queue.user_id != ? AND users.points >= ?
                 ORDER BY queue.queued_at
                 LIMIT 1
                 """,
-                (user["id"],),
+                (user["id"], MATCH_ENTRY_FEE),
             ).fetchone()
             if opponent:
                 connection.execute(
@@ -1464,8 +1481,8 @@ class BounceHandler(BaseHTTPRequestHandler):
                     (user["id"], opponent["user_id"]),
                 )
                 connection.execute(
-                    "UPDATE users SET points = points - 300 WHERE id IN (?, ?)",
-                    (user["id"], opponent["user_id"]),
+                    "UPDATE users SET points = points - ? WHERE id IN (?, ?)",
+                    (MATCH_ENTRY_FEE, user["id"], opponent["user_id"]),
                 )
                 match_id = secrets.token_urlsafe(12)
                 connection.execute(
@@ -1490,7 +1507,7 @@ class BounceHandler(BaseHTTPRequestHandler):
                         "startedAtMs": now_ms,
                         "gameStartAtMs": now_ms + MATCH_START_DELAY_MS,
                         "serverTimeMs": now_ms,
-                        "points": user["points"] - 300,
+                        "points": user["points"] - MATCH_ENTRY_FEE,
                     },
                 )
                 return
@@ -1515,6 +1532,9 @@ class BounceHandler(BaseHTTPRequestHandler):
                 current = connection.execute(
                     "SELECT points FROM users WHERE id = ?", (user["id"],)
                 ).fetchone()
+                active_payload = self.match_payload(
+                    connection, active["id"], user["id"], now_ms
+                )
                 self.send_json(
                     200,
                     {
@@ -1524,6 +1544,7 @@ class BounceHandler(BaseHTTPRequestHandler):
                         "gameStartAtMs": active["started_at_ms"] + MATCH_START_DELAY_MS,
                         "serverTimeMs": now_ms,
                         "points": current["points"],
+                        "matchEarnedPoints": active_payload["matchEarnedPoints"],
                     },
                 )
                 return
@@ -1667,25 +1688,36 @@ class BounceHandler(BaseHTTPRequestHandler):
         if match["status"] == "completed":
             first_finished = match["player1_finished_at_ms"]
             second_finished = match["player2_finished_at_ms"]
-            if (
-                first_finished is not None
-                and second_finished is not None
-                and first_finished != second_finished
-            ):
-                winner_id = (
-                    match["player1_id"]
-                    if first_finished > second_finished
-                    else match["player2_id"]
-                )
+            if first_finished is not None and second_finished is not None:
                 cursor = connection.execute(
-                    "UPDATE matches SET reward_awarded = 1 WHERE id = ? AND reward_awarded = 0",
+                    """
+                    UPDATE matches SET reward_awarded = 1
+                    WHERE id = ? AND reward_awarded = 0
+                    """,
                     (match_id,),
                 )
                 if cursor.rowcount:
-                    connection.execute(
-                        "UPDATE users SET points = points + 700 WHERE id = ?",
-                        (winner_id,),
-                    )
+                    player1_earned = match["player1_earned_points"]
+                    player2_earned = match["player2_earned_points"]
+                    if first_finished == second_finished:
+                        connection.execute(
+                            "UPDATE users SET points = points + ? WHERE id = ?",
+                            (player1_earned, match["player1_id"]),
+                        )
+                        connection.execute(
+                            "UPDATE users SET points = points + ? WHERE id = ?",
+                            (player2_earned, match["player2_id"]),
+                        )
+                    else:
+                        winner_id = (
+                            match["player1_id"]
+                            if first_finished > second_finished
+                            else match["player2_id"]
+                        )
+                        connection.execute(
+                            "UPDATE users SET points = points + ? WHERE id = ?",
+                            (player1_earned + player2_earned, winner_id),
+                        )
 
         p1_finished_at = match["player1_finished_at_ms"]
         p2_finished_at = match["player2_finished_at_ms"]
@@ -1726,6 +1758,16 @@ class BounceHandler(BaseHTTPRequestHandler):
         own_points = connection.execute(
             "SELECT points FROM users WHERE id = ?", (user_id,)
         ).fetchone()["points"]
+        player1_earned = match["player1_earned_points"]
+        player2_earned = match["player2_earned_points"]
+        own_match_earnings = player1_earned if is_player1 else player2_earned
+        opponent_match_earnings = player2_earned if is_player1 else player1_earned
+        payout_points = 0
+        if match["status"] == "completed":
+            if p1_finished_at == p2_finished_at:
+                payout_points = own_match_earnings
+            elif winner == "you":
+                payout_points = player1_earned + player2_earned
         try:
             balls = json.loads(rival_balls)
         except (TypeError, json.JSONDecodeError):
@@ -1743,6 +1785,9 @@ class BounceHandler(BaseHTTPRequestHandler):
             "winner": winner,
             "survivalTime": round(own_survival, 2),
             "opponentSurvivalTime": round(rival_survival, 2),
+            "matchEarnedPoints": own_match_earnings,
+            "opponentMatchEarnedPoints": opponent_match_earnings,
+            "payoutPoints": payout_points,
             "balls": balls,
             "opponentPaddle": rival_paddle,
             "serverTimeMs": int(time.time() * 1000),
@@ -1796,14 +1841,27 @@ class BounceHandler(BaseHTTPRequestHandler):
 
     def update_match_state(self, match_id, payload):
         score = payload.get("score")
+        earned_points = payload.get("earnedPoints", score * 100 if isinstance(score, int) else 0)
         finished = payload.get("finished", False)
+        leaving = payload.get("leaving", False)
         balls = payload.get("balls", [])
         paddle = payload.get("paddle", {})
         if not isinstance(score, int) or isinstance(score, bool) or score < 0:
             self.send_error_json(400, "점수 값이 올바르지 않습니다.")
             return
+        if (
+            not isinstance(earned_points, int)
+            or isinstance(earned_points, bool)
+            or earned_points < 0
+        ):
+            self.send_error_json(400, "대전 획득 포인트 값이 올바르지 않습니다.")
+            return
+        earned_points = min(earned_points, score * MATCH_MAX_POINTS_PER_CATCH)
         if not isinstance(finished, bool):
             self.send_error_json(400, "대전 상태 값이 올바르지 않습니다.")
+            return
+        if not isinstance(leaving, bool):
+            self.send_error_json(400, "대전 종료 상태 값이 올바르지 않습니다.")
             return
         try:
             clean_balls = self.clean_match_balls(balls)
@@ -1866,6 +1924,9 @@ class BounceHandler(BaseHTTPRequestHandler):
             state_at_column = (
                 "player1_state_at_ms" if is_player1 else "player2_state_at_ms"
             )
+            earned_points_column = (
+                "player1_earned_points" if is_player1 else "player2_earned_points"
+            )
             finished_at_column = (
                 "player1_finished_at_ms" if is_player1 else "player2_finished_at_ms"
             )
@@ -1880,7 +1941,10 @@ class BounceHandler(BaseHTTPRequestHandler):
                     {paddle_x} = ?,
                     {paddle_width} = ?,
                     {paddle_style} = ?,
-                    {state_at} = ?
+                    {state_at} = ?,
+                    {earned_points} = CASE
+                        WHEN {earned_points} < ? THEN ? ELSE {earned_points}
+                    END
                 WHERE id = ?
                 """.format(
                     score=score_column,
@@ -1892,6 +1956,7 @@ class BounceHandler(BaseHTTPRequestHandler):
                     paddle_width=paddle_width_column,
                     paddle_style=paddle_style_column,
                     state_at=state_at_column,
+                    earned_points=earned_points_column,
                 ),
                 (
                     score,
@@ -1906,6 +1971,8 @@ class BounceHandler(BaseHTTPRequestHandler):
                     paddle_width,
                     paddle_style,
                     now_ms,
+                    earned_points,
+                    earned_points,
                     match_id,
                 ),
             )
@@ -1915,7 +1982,8 @@ class BounceHandler(BaseHTTPRequestHandler):
             ).fetchone()
             rival_seen = updated["player2_seen"] if is_player1 else updated["player1_seen"]
             if (
-                updated["status"] == "playing"
+                not leaving
+                and updated["status"] == "playing"
                 and now - rival_seen > 45
             ):
                 if is_player1:
@@ -1944,7 +2012,11 @@ class BounceHandler(BaseHTTPRequestHandler):
                     "UPDATE matches SET status = ?, completed_at = ? WHERE id = ?",
                     (status, now, match_id),
                 )
-            result = self.match_payload(connection, match_id, user["id"], now_ms)
+            result = (
+                {"state": "playing"}
+                if leaving
+                else self.match_payload(connection, match_id, user["id"], now_ms)
+            )
         self.send_json(200, result)
 
 
